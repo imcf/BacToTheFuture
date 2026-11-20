@@ -1,0 +1,31 @@
+# 2D time lapse of round cells (e.g. Staphylococcus) under agar pads.
+# Core install only: pip install bactothefuture
+input:
+  path: cocci.tif
+  voxel_um: [0.065, 0.065]  # y, x if the TIFF has no calibration
+  dt_s: 120
+
+preprocess:
+  denoise_um: 0.05
+  background_um: 1.0
+
+segment:
+  method: spots             # LoG seeds sized for round cells
+  params:
+    radius_um: 0.5
+  min_cell_um3: 0.2         # um^2 in 2D
+
+track:
+  method: lap
+  params:
+    cost: overlap           # dense micro-colony, little motion
+    max_step_um: 1.5
+    max_gap: 1
+    division_vol_tol: 0.4
+
+analysis:
+  link_um: 0.3
+  skeleton: false
+
+output:
+  dir: output_cocci
