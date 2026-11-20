@@ -1,6 +1,7 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
-  <img src="docs/logo.svg" alt="BacToTheFuture logo: a petri dish with
+  <img src="https://raw.githubusercontent.com/lguerard/BacToTheFuture/main/docs/logo.svg"
+  alt="BacToTheFuture logo: a petri dish with
   bacteria leaving speed trails" width="480">
 </p>
 <!-- markdownlint-enable MD033 MD041 -->
