@@ -1,0 +1,61 @@
+"""Pipeline and command line on the synthetic demo."""
+
+import json
+
+import numpy as np
+import pandas as pd
+
+import bactothefuture as b
+from bactothefuture.cli import main
+
+
+def test_demo_cli(tmp_path, capsys):
+    out = tmp_path / "demo"
+    assert main(["-q", "demo", str(out)]) == 0
+    txt = capsys.readouterr().out
+    assert "Great Scott" in txt
+    for f in ("cells.csv", "tracks.csv", "lineage.csv", "per_frame.csv",
+              "masks.tif", "tracked.tif", "tracks.xml", "ctc/res_track.txt",
+              "config_used.json"):
+        assert (out / f).exists(), f
+    cells = pd.read_csv(out / "cells.csv")
+    for c in ("track_id", "t", "z", "y", "x", "volume_um3", "length_um",
+              "shape", "inside", "exit", "speed_um_min", "growth_per_h",
+              "intensity_mean"):
+        assert c in cells, c
+
+
+def test_demo_quality_and_cache(tmp_path):
+    p = b.Pipeline({"output": {"dir": str(tmp_path)}}).run()
+    s = p.score()
+    assert s["seg_mean_iou"] > 0.7, s
+    assert s["division_f1"] >= 0.5, s
+    # second run reuses every cached step and gives the same tracks
+    q = b.Pipeline({"output": {"dir": str(tmp_path)}}).run()
+    assert np.array_equal(p.tracked, q.tracked)
+    assert len(list((tmp_path / "cache").glob("track_*"))) == 1
+
+
+def test_config_roundtrip(tmp_path):
+    f = tmp_path / "c.yaml"
+    assert main(["init-config", str(f)]) == 0
+    cfg = b.load_config(f)
+    assert cfg["segment"]["method"] == "watershed"
+    assert cfg["track"]["params"]["max_step_um"] == 3.0
+    j = tmp_path / "c.json"
+    j.write_text(json.dumps({"track": {"method": "lap",
+                                       "params": {"max_gap": 3}}}))
+    cfg = b.load_config(j)
+    assert cfg["track"]["params"] == {"max_gap": 3}  # params replaced
+    assert cfg["input"]["dt_s"] == 60.0               # defaults kept
+
+
+def test_run_on_tiff_2d(tmp_path):
+    imgs, _, _ = b.synthetic_movie(n_t=6, shape=(96, 96), n=4, seed=3)
+    b.save_tif(tmp_path / "movie.tif", imgs, "TYX", 0.1)
+    cfg = {"input": {"path": str(tmp_path / "movie.tif"), "dt_s": 120},
+           "segment": {"min_cell_um3": 0.2},
+           "output": {"dir": str(tmp_path / "out"), "trackmate": True}}
+    p = b.run(cfg)
+    assert p.imgs.ndim == 3 and p.tracked.shape == imgs.shape
+    assert "area_um2" in p.cells and len(p.lineage) >= 4

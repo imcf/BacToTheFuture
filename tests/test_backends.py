@@ -1,0 +1,85 @@
+"""Optional deep-learning backends (skipped when not installed).
+
+Run in the GPU environment: ``pixi run -e gpu test-all``.
+"""
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import bactothefuture as b
+
+MODELS = Path(__file__).parents[1] / "models"
+pytestmark = pytest.mark.slow
+
+
+def test_bcm3d_torch_matches_tf():
+    """PyTorch port of the BCM3D net matches CSBDeep/TensorFlow."""
+    pytest.importorskip("torch")
+    pytest.importorskip("csbdeep")
+    if not (MODELS / "bcm3d_ecoli" / "weights_best.h5").exists():
+        pytest.skip("run `bttf download-bcm3d models` first")
+    from bactothefuture.segment.bcm3d import bcm3d_predict, load_bcm3d
+
+    img = b.normalize(b.synthetic_rods(shape=(30, 70, 66), n=10)[0])
+    ref = bcm3d_predict(load_bcm3d(MODELS, device="tf"), img,
+                        n_tiles=(1, 1, 1, 1))
+    out = bcm3d_predict(load_bcm3d(MODELS, device="cpu"), img,
+                        tile=32, margin=32)  # tiled, odd sizes
+    err = np.abs(out - ref).max() / (ref.max() - ref.min())
+    assert err < 1e-3, err
+
+
+def test_trackastra_cpu_fallback():
+    """A GPU failure (e.g. Windows launch timeout) falls back to CPU."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("trackastra")
+    from trackastra.model import Trackastra
+
+    from bactothefuture.track.trackastra import track_trackastra
+
+    img, m = b.synthetic_rods(shape=(24, 48, 48), n=8)[:2]
+    imgs = np.stack([np.roll(img, i, 2) for i in range(3)])
+    masks = np.stack([np.roll(m, i, 2) for i in range(3)])
+    ref = track_trackastra(imgs, masks, device="cpu")[1]
+    orig = Trackastra.track
+
+    def flaky(self, *a, **k):
+        if not str(self.device).startswith("cpu"):
+            raise torch.AcceleratorError("CUDA error: the launch timed out")
+        return orig(self, *a, **k)
+
+    Trackastra.track = flaky
+    try:
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            out = track_trackastra(imgs, masks, device="cuda")[1]
+    finally:
+        Trackastra.track = orig
+    if torch.cuda.is_available():
+        assert any("rerunning on CPU" in str(x.message) for x in w)
+    assert np.array_equal(out, ref)
+
+
+def test_trackastra_min_voxels():
+    pytest.importorskip("trackastra")
+    _, labs, _ = b.synthetic_movie(n_t=4, shape=(24, 64, 64), n=4)
+    labs = labs.astype(np.int32)
+    labs[:, 0, 0, 0] = 999  # one-voxel debris in every frame
+    imgs = (labs > 0).astype(np.float32)
+    lin, tr = b.track(labs, imgs, "trackastra", device="cpu",
+                      min_voxels=50)
+    assert (tr[:, 0, 0, 0] == 0).all()  # debris dropped before tracking
+    assert labs.max() == 999  # input untouched
+
+
+@pytest.mark.parametrize("method", ["omnipose", "cellpose"])
+def test_dl_segmenters_2d(method):
+    pytest.importorskip("cellpose_omni" if method == "omnipose"
+                        else "cellpose")
+    img, gt = b.synthetic_cells((128, 128), n=6, seed=2)
+    seg = b.get_segmenter(method, gpu=False)
+    lab = seg(img)
+    assert lab.shape == img.shape and lab.max() > 0
