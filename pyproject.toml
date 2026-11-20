@@ -1,12 +1,11 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling>=1.24", "hatch-fancy-pypi-readme>=24"]
 build-backend = "hatchling.build"
 
 [project]
 name = "bactothefuture"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "Segment, track and analyse bacteria in 2D/3D time-lapse microscopy."
-readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Laurent Guerard", email = "laurent.guerard@unibas.ch" }]
@@ -67,6 +66,18 @@ Issues = "https://github.com/lguerard/BacToTheFuture/issues"
 
 [tool.hatch.version]
 path = "src/bactothefuture/__init__.py"
+
+# README for PyPI: relative image paths (which work on GitHub and in
+# editors) become absolute GitHub URLs, as PyPI cannot resolve them.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="docs/'
+replacement = 'src="https://raw.githubusercontent.com/lguerard/BacToTheFuture/main/docs/'
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bactothefuture"]
