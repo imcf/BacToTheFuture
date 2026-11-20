@@ -45,6 +45,9 @@ stardist = ["stardist>=0.9", "tensorflow-cpu"]
 bcm3d = ["torch>=2.1", "h5py"]
 bcm3d-tf = ["csbdeep>=0.8", "tensorflow-cpu", "h5py"]
 trackastra = ["trackastra"]
+# DeLTA 3 (2D phase contrast) needs Python >= 3.12; PyTorch CPU backend
+# here, install delta-microscopy[torch-gpu] yourself for CUDA
+delta = ["delta-microscopy[torch-cpu]>=3; python_version >= '3.12'"]
 ultrack = ["ultrack>=0.7"]
 eval = ["traccuracy>=0.4"]
 napari = ["napari[all]", "magicgui"]

@@ -24,6 +24,8 @@ _EXTRAS = {
     "torch": "bcm3d",
     "h5py": "bcm3d",
     "trackastra": "trackastra",
+    "delta": "delta",
+    "xarray": "delta",
     "ultrack": "ultrack",
     "traccuracy": "eval",
     "napari": "napari",

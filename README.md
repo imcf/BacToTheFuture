@@ -17,7 +17,7 @@ rates, cell cycles, motility and colony escape events.
 
 Every step offers several methods behind one interface. Classical
 segmentation and a linear-assignment tracker run anywhere on the CPU;
-deep-learning backends (Omnipose, Cellpose, StarDist, BCM3D 2.0,
+deep-learning backends (Omnipose, Cellpose, StarDist, BCM3D 2.0, DeLTA,
 Trackastra, Ultrack) plug in as optional extras. A YAML pipeline with
 step caching runs the whole chain from the command line (`bttf`), and
 results export to Fiji / TrackMate and the Cell Tracking Challenge format.
@@ -39,6 +39,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `bcm3d`      | BCM3D 2.0 network (PyTorch port, GPU)         |
 | `bcm3d-tf`   | BCM3D 2.0 original CSBDeep / TensorFlow model |
 | `trackastra` | Trackastra transformer tracking               |
+| `delta`      | DeLTA 2D segmentation + tracking (Py >= 3.12) |
 | `ultrack`    | Ultrack joint segmentation + tracking         |
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
@@ -143,6 +144,7 @@ bactothefuture/
 │   ├── classical.py threshold, distance watershed, LoG spots
 │   ├── omnipose.py, cellpose.py, stardist.py, bcm3d.py
 ├── labels.py        size filters, fragment merging, borders, holes
+├── delta.py         DeLTA segmentation + tracking (2D phase contrast)
 ├── track/           one interface (track)
 │   ├── lap.py       Hungarian linking, divisions, gap closing
 │   ├── trackastra.py, ultrack.py
@@ -167,7 +169,8 @@ Conventions used everywhere:
   one per axis, so anisotropic stacks are handled without resampling.
 - A lineage is a table `label, t1, t2, parent`, as in the Cell Tracking
   Challenge: a dividing mother's track ends and both daughters start new
-  tracks.
+  tracks. Every tracker returns one, so the mother of every cell is known
+  whatever the method (see *Lineages* below).
 - Heavy dependencies are imported only when used; a missing one raises an
   error naming the extra to install.
 
@@ -185,6 +188,9 @@ Conventions used everywhere:
 - **bcm3d**: BCM3D 2.0 CNN plus its two-round seeded watershed, for dense
   3D biofilms at 100 nm voxels. A PyTorch port of the network reads the
   original Keras weights, so it runs on the GPU on Windows too.
+- **delta**: DeLTA U-Net for 2D **phase contrast** (agar pads, or mother
+  machines with the `mothermachine` preset); DeLTA's own resizing /
+  windowing is reused.
 
 Clean-up (`labels.py`) removes debris below a physical size, merges
 over-segmented fragments into the neighbour they touch most, fills holes
@@ -205,8 +211,33 @@ and drops border cells.
 - **ultrack**: picks the most consistent cells among many candidate
   segmentations; label stacks from one or several segmenters are turned
   into foreground / contour maps automatically.
+- **delta**: DeLTA's segmentation + tracking U-Nets on 2D phase-contrast
+  movies (it segments by itself; `masks` is ignored). Cell ids are made
+  unique across mother-machine channels.
 - **clean_tracks** rejects implausible divisions (volume not conserved,
   unequal daughters, too soon after the last division) and closes gaps.
+
+### Lineages
+
+Every tracking route gives the same lineage table, with the mother of
+each track in `parent`:
+
+| Tracker    | Where the mother comes from                          |
+|------------|------------------------------------------------------|
+| lap        | volume-conserving division detection                 |
+| trackastra | its division edges (`graph_to_ctc`)                  |
+| ultrack    | `parent_track_id` of the ILP solution                |
+| delta      | its lineage, converted to the CTC convention         |
+
+DeLTA (and many mother-machine tools) let the mother keep her id after a
+division; `split_at_divisions` converts such lineages so both daughters
+start new tracks. `clean_tracks` keeps the mother of accepted divisions,
+and `filter_tracks` reattaches daughters of a removed short track to
+the closest kept ancestor. `validate_lineage` checks a lineage against
+its masks (the pipeline warns on problems). `add_generations` adds
+generation and founder; `cells.csv` carries `parent`, `generation` and
+`root` for every cell and frame, and `ancestors` / `descendants` /
+`to_networkx` / `viz.plots.plot_lineage` navigate the trees.
 
 ### Analysis
 
@@ -233,5 +264,5 @@ synthetic movies give ground truth for quick regression tests
 
 The BCM3D post-processing is adapted from
 [BCM3D 2.0](https://github.com/GahlmannLab/BCM3D-2.0) (MIT). Please cite
-the tools you use: Omnipose, Cellpose, StarDist, BCM3D 2.0, Trackastra,
-Ultrack and traccuracy.
+the tools you use: Omnipose, Cellpose, StarDist, BCM3D 2.0, DeLTA,
+Trackastra, Ultrack and traccuracy.

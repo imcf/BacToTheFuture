@@ -10465,6 +10465,7 @@ packages:
   - h5py ; extra == 'bcm3d-tf'
   - tensorflow-cpu ; extra == 'bcm3d-tf'
   - cellpose>=3 ; extra == 'cellpose'
+  - delta-microscopy[torch-cpu]>=3 ; python_full_version >= '3.12' and extra == 'delta'
   - traccuracy>=0.4 ; extra == 'eval'
   - bioio ; extra == 'io'
   - bioio-czi ; extra == 'io'

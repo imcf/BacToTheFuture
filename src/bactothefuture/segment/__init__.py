@@ -16,6 +16,7 @@ omnipose       rods, filaments, phase / fluorescence        [omnipose]
 cellpose       general cells, Cellpose-SAM                  [cellpose]
 stardist       star-convex cells (cocci, short rods)        [stardist]
 bcm3d          dense 3D biofilms (100 nm isotropic voxels)  [bcm3d]
+delta          2D phase contrast: agar pads, mother machine [delta]
 =============  ===========================================  ===========
 """
 
@@ -30,7 +31,7 @@ from .classical import (foreground, segment_spots, segment_threshold,
                         segment_watershed)
 
 METHODS = ("threshold", "watershed", "spots", "omnipose", "cellpose",
-           "stardist", "bcm3d")
+           "stardist", "bcm3d", "delta")
 
 # load_* keyword arguments of the deep-learning backends
 _LOAD_KW = {
@@ -38,6 +39,7 @@ _LOAD_KW = {
     "cellpose": ("model", "gpu"),
     "stardist": ("model", "ndim"),
     "bcm3d": ("model_dir", "name", "device", "download"),
+    "delta": ("presets", "config", "overrides"),
 }
 
 
@@ -78,6 +80,14 @@ def get_segmenter(method: str = "watershed", **params) -> Callable:
 
         model = load_stardist(**load_kw)
         return lambda img: segment_stardist(model, img, **params)
+    if method == "delta":
+        from ..delta import load_delta, segment_delta
+
+        cfg, model = load_delta(load_kw.get("presets", "2D"),
+                                load_kw.get("config"),
+                                **load_kw.get("overrides", {}))
+        params.pop("voxel_um", None)  # DeLTA works in pixels
+        return lambda img: segment_delta(img, cfg, model, **params)
     from .bcm3d import load_bcm3d, segment_bcm3d
 
     model = load_bcm3d(**load_kw)

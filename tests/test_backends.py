@@ -63,6 +63,35 @@ def test_trackastra_cpu_fallback():
     assert np.array_equal(out, ref)
 
 
+def test_trackastra_lineage_divisions():
+    pytest.importorskip("trackastra")
+    imgs, labs, lin = b.synthetic_movie(n_t=10, shape=(160, 160), n=4,
+                                        growth=0.2, jitter=0.3, seed=0)
+    pred, tr = b.track(labs.astype(np.int32), imgs, "trackastra",
+                       device="cpu")
+    assert b.validate_lineage(pred, tr) == []
+    assert b.division_scores(lin, pred, labs, tr)["recall"] >= 0.5
+
+
+def test_delta_segment_and_track():
+    """DeLTA (2D phase contrast): masks, lineage with mothers."""
+    pytest.importorskip("delta")
+    imgs, labs, lin = b.synthetic_movie(n_t=10, shape=(512, 512), n=9,
+                                        growth=0.2, jitter=0.3, seed=0)
+    phase = 1 - imgs  # dark cells on a bright background
+    seg = b.get_segmenter("delta", presets="2D")
+    # frame 0's newborn synthetic rods are below the size DeLTA was
+    # trained on; from frame 3 on every cell is found
+    m = seg(phase[3])
+    n_gt = len(np.unique(labs[3])) - 1
+    assert m.shape == phase[3].shape and m.max() >= n_gt - 1
+    pred, tr = b.track(None, phase, "delta")
+    assert tr.shape == labs.shape
+    assert b.validate_lineage(pred, tr) == []
+    d = b.division_scores(lin, pred, labs, tr)
+    assert d["recall"] >= 0.8, d
+
+
 def test_trackastra_min_voxels():
     pytest.importorskip("trackastra")
     _, labs, _ = b.synthetic_movie(n_t=4, shape=(24, 64, 64), n=4)
