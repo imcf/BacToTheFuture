@@ -1,0 +1,20 @@
+# environments
+.pixi/
+*.egg-info/
+build/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# data and results
+models/
+bttf_output/
+bttf_demo/
+demo_output/
+ultrack_work/
+ctc_eval/
+*.czi
+*.nd2
+*.lif

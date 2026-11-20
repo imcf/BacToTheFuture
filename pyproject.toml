@@ -1,0 +1,143 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bactothefuture"
+dynamic = ["version"]
+description = "Segment, track and analyse bacteria in 2D/3D time-lapse microscopy."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Laurent Guerard", email = "laurent.guerard@unibas.ch" }]
+requires-python = ">=3.10"
+keywords = [
+    "bacteria", "microscopy", "segmentation", "tracking", "lineage",
+    "biofilm", "napari", "cell tracking challenge",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
+# Core: classical segmentation, LAP tracking, measurements, analysis, I/O.
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "scikit-image>=0.22",
+    "pandas>=2",
+    "tifffile>=2023.1",
+    "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+# Readers for czi, nd2, lif, ome-tiff (plain tiff works without them).
+io = [
+    "bioio", "bioio-czi", "bioio-nd2", "bioio-lif", "bioio-ome-tiff",
+    "bioio-tifffile",
+]
+omnipose = ["omnipose", "ncolor<2"]
+cellpose = ["cellpose>=3"]
+stardist = ["stardist>=0.9", "tensorflow-cpu"]
+# BCM3D 2.0: PyTorch port of the CARE net (GPU); csbdeep for the original.
+bcm3d = ["torch>=2.1", "h5py"]
+bcm3d-tf = ["csbdeep>=0.8", "tensorflow-cpu", "h5py"]
+trackastra = ["trackastra"]
+ultrack = ["ultrack>=0.7"]
+eval = ["traccuracy>=0.4"]
+napari = ["napari[all]", "magicgui"]
+notebook = ["ipywidgets>=8", "matplotlib>=3.7"]
+plot = ["matplotlib>=3.7"]
+all = [
+    "bactothefuture[io,omnipose,bcm3d,trackastra,ultrack,eval,napari]",
+    "bactothefuture[notebook,plot]",
+]
+test = ["pytest>=7", "matplotlib>=3.7"]
+
+[project.scripts]
+bttf = "bactothefuture.cli:main"
+bactothefuture = "bactothefuture.cli:main"
+
+[tool.hatch.version]
+path = "src/bactothefuture/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bactothefuture"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: needs optional deep-learning backends"]
+
+[tool.ruff]
+line-length = 79
+
+# --------------------------------------------------------------------------
+# pixi: `pixi run test` (core only), `pixi run -e gpu test-all`
+# --------------------------------------------------------------------------
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "win-64"]
+
+[tool.pixi.dependencies]
+python = "3.11.*"
+numpy = ">=1.24"
+scipy = ">=1.11"
+scikit-image = ">=0.24,<0.26"
+pandas = ">=2,<3"
+tifffile = "*"
+pyyaml = ">=6"
+
+[tool.pixi.pypi-dependencies]
+bactothefuture = { path = ".", editable = true }
+
+[tool.pixi.feature.test.dependencies]
+pytest = "*"
+matplotlib = ">=3.7"
+
+[tool.pixi.feature.dev.dependencies]
+jupyterlab = ">=4,<5"
+ipywidgets = ">=8,<9"
+matplotlib = ">=3.7"
+napari = "*"
+pyqt = "*"
+click = "<8.2"  # traccuracy >= 0.4 needs it
+
+[tool.pixi.feature.gpu.pypi-dependencies]
+# torch with CUDA 12.8 (also covers RTX 50xx / Blackwell)
+torch = { version = ">=2.7", index = "https://download.pytorch.org/whl/cu128" }
+torchvision = { version = "*", index = "https://download.pytorch.org/whl/cu128" }
+omnipose = "*"
+ncolor = "<2"  # omnipose 1.1.4 imports ncolor.unique_nonzero
+h5py = "*"
+csbdeep = ">=0.8"
+tensorflow-cpu = "*"
+trackastra = "*"
+ultrack = ">=0.7,<0.8"  # 0.8 needs scikit-image >= 0.26
+traccuracy = ">=0.4"
+bioio = "*"
+bioio-czi = "*"
+bioio-nd2 = "*"
+bioio-lif = "*"
+bioio-ome-tiff = "*"
+bioio-tifffile = "*"
+
+# omnipose imports `dbscan`; 1.0.0 has no win_amd64 wheel and its sdist
+# needs MSVC. A scikit-learn backed stand-in replaces it on Windows.
+[tool.pixi.feature.gpu.target.win-64.pypi-dependencies]
+dbscan = { path = "vendor/dbscan-shim" }
+
+[tool.pixi.environments]
+default = ["test"]
+gpu = ["test", "dev", "gpu"]
+
+[tool.pixi.tasks]
+test = "pytest -q -m 'not slow'"
+demo = "bttf demo demo_output"
+
+[tool.pixi.feature.gpu.tasks]
+lab = "jupyter lab examples"
+test-all = "pytest -q"  # includes the backend tests (marked slow)
+bcm3d-models = "bttf download-bcm3d models"
