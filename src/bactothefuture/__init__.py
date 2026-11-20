@@ -42,8 +42,9 @@ from .registration import apply_drift, estimate_drift  # noqa: E402
 from .segment import get_segmenter, segment, segment_stack  # noqa: E402
 from .synthetic import (synthetic_cells, synthetic_movie,  # noqa: E402
                         synthetic_rods)
-from .track import (clean_tracks, lineage_from_masks, track,  # noqa: E402
-                    track_lap)
+from .track import (add_generations, clean_tracks,  # noqa: E402
+                    lineage_from_masks, split_at_divisions, track,
+                    track_lap, validate_lineage)
 
 __all__ = [
     "__version__", "Pipeline", "run", "load_config",
@@ -54,6 +55,7 @@ __all__ = [
     "filter_by_size", "drop_small_labels", "merge_small", "fill_holes",
     "remove_border", "relabel", "um_to_voxels", "voxel_volume",
     "track", "track_lap", "clean_tracks", "lineage_from_masks",
+    "validate_lineage", "split_at_divisions", "add_generations",
     "measure", "measure_stack", "track_table", "classify_shape",
     "growth_rates", "instantaneous_growth", "cell_cycles",
     "population_growth",

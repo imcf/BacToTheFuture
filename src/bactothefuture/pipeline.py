@@ -281,7 +281,7 @@ class Pipeline:
 
     def track(self):
         """Track, then optionally clean divisions and gaps."""
-        from .track import clean_tracks, track
+        from .track import clean_tracks, track, validate_lineage
 
         if self.masks is None:
             self.segment()
@@ -302,6 +302,12 @@ class Pipeline:
             self.lineage, self.tracked, n = clean_tracks(
                 self.tracked, self.lineage, self.voxel, **cc)
             log.info("clean_tracks: %s", n)
+        problems = validate_lineage(self.lineage, self.tracked)
+        if problems:
+            import warnings
+
+            warnings.warn(f"{len(problems)} lineage problem(s), e.g. "
+                          f"{problems[:3]}")
         if d is not None:
             import tifffile
 
@@ -314,6 +320,7 @@ class Pipeline:
         from .cluster import add_cluster_and_motion, summary_per_frame
         from .growth import cell_cycles, instantaneous_growth
         from .measure import classify_shape, track_table
+        from .track import add_generations
         from .motion import add_motion, track_motility
 
         if self.tracked is None:
@@ -324,6 +331,10 @@ class Pipeline:
                          intensity={"intensity": self.imgs},
                          skeleton=ca["skeleton"])
         df["shape"] = classify_shape(df)
+        # family of every cell: mother track, generation, founder
+        fam = add_generations(self.lineage).set_index("label")
+        for col in ("parent", "generation", "root"):
+            df[col] = df.track_id.map(fam[col]).fillna(0).astype(int)
         if ca["link_um"]:
             df = add_cluster_and_motion(df, self.tracked, self.voxel, dt,
                                         ca["link_um"])

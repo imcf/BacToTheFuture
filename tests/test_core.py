@@ -155,6 +155,59 @@ def test_lap_divisions(cost):
     assert len(pred) <= len(lin) + 1, (pred, lin)
 
 
+def test_lap_lineage_is_valid():
+    _, labs, lin = b.synthetic_movie(n_t=12, shape=(128, 128), n=4,
+                                     growth=0.2, jitter=0.3, seed=5)
+    assert b.validate_lineage(lin, labs) == []  # ground truth itself
+    pred, tracked = b.track_lap(labs, 1.0, max_step_um=6, max_gap=1)
+    assert b.validate_lineage(pred, tracked) == []
+    assert (pred.parent > 0).sum() >= 2
+    fam = b.add_generations(pred)
+    assert fam.generation.max() >= 1
+
+
+def test_validate_lineage_finds_problems():
+    lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 2, 5],
+                        "t2": [3, 4, 4], "parent": [0, 1, 9]})
+    p = b.validate_lineage(lin)
+    assert any("before parent 1" in x for x in p)   # 2 starts too early
+    assert any("parent 9 missing" in x for x in p)
+    assert any("t1 5 > t2 4" in x for x in p)
+
+
+def test_split_at_divisions():
+    """Mother keeps her id (DeLTA style) -> CTC: both daughters new."""
+    m = np.zeros((6, 10, 30), np.int32)
+    m[:3, 2:6, 5:15] = 1          # mother, frames 0-2
+    m[3:, 2:6, 5:10] = 1          # mother id continues (old pole)
+    m[3:, 2:6, 11:16] = 2         # daughter born at frame 3
+    m[5, 2:6, 5:7] = 1            # second division of cell 1 at frame 5
+    m[5, 2:6, 8:10] = 3
+    out, lin = b.split_at_divisions(m, [(2, 1, 3), (3, 1, 5)])
+    assert b.validate_lineage(lin, out) == []
+    d = lin.set_index("label")
+    assert d.at[1, "t2"] == 2                      # mother ends
+    kids = set(d.index[d.parent == 1])
+    assert len(kids) == 2 and 2 in kids            # 2 + continuation
+    cont = (kids - {2}).pop()
+    assert set(d.index[d.parent == cont]) >= {3}   # second division
+    assert (m > 0).sum() == (out > 0).sum()
+
+
+def test_filter_tracks_keeps_grandmother():
+    lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 5, 6],
+                        "t2": [4, 5, 9], "parent": [0, 1, 2]})
+    tr = np.zeros((10, 4, 4), np.int32)
+    for r in lin.itertuples():
+        tr[r.t1:r.t2 + 1, 0, r.label] = r.label
+    from bactothefuture.track import filter_tracks
+
+    out, new = filter_tracks(tr, lin, min_length=2, keep_families=False)
+    d = new.set_index("label")
+    assert 2 not in d.index and d.at[3, "parent"] == 1
+    assert b.validate_lineage(new, out) == []
+
+
 def test_lap_gap_closing():
     m = toy_movie()[:, :, :, :]
     m[2][m[2] == 2] = 0  # cell 2 missing in frame 2
@@ -199,6 +252,7 @@ def test_clean_tracks():
     assert n["divisions_kept"] == 1 and n["gaps_closed"] == 1, n
     assert n["divisions_to_continuation"] == 1, n
     assert len(new) == 5 and (new.parent > 0).sum() == 2, new
+    assert b.validate_lineage(new, m2) == []
 
 
 # -- measurements, growth, motion, clusters ----------------------------------

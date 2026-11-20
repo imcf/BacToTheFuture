@@ -8,6 +8,7 @@ method         how                                             needs
 lap            Hungarian linking + divisions + gap closing      core
 trackastra     pretrained transformer (2D / 3D)                 [trackastra]
 ultrack        joint segmentation + tracking (ILP)              [ultrack]
+delta          DeLTA U-Nets, 2D phase contrast (own masks)      [delta]
 =============  ==============================================  ============
 
 Every method returns ``(lineage, tracked)``: a lineage DataFrame
@@ -21,9 +22,9 @@ import numpy as np
 from .lap import track_lap
 from .lineage import (add_generations, ancestors, children, clean_tracks,
                       descendants, filter_tracks, lineage_from_masks,
-                      to_networkx)
+                      split_at_divisions, to_networkx, validate_lineage)
 
-METHODS = ("lap", "trackastra", "ultrack")
+METHODS = ("lap", "trackastra", "ultrack", "delta")
 
 
 def track(masks: np.ndarray, imgs: np.ndarray | None = None,
@@ -54,9 +55,21 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
         sigma = params.pop("sigma", 1.0)
         fg, ct = labels_to_maps(masks, sigma)
         return track_ultrack(fg, ct, voxel_um, **params)
+    if method == "delta":
+        # DeLTA segments and tracks in one go: ``masks`` is not used
+        from ..delta import delta_config, track_delta
+
+        if imgs is None:
+            raise ValueError("DeLTA needs the images (imgs=...)")
+        ov = params.pop("overrides", {})
+        if ov:
+            params["config"] = delta_config(params.pop("presets", "2D"),
+                                            **ov)
+        return track_delta(imgs, **params)
     raise ValueError(f"unknown method {method!r}; choose from {METHODS}")
 
 
 __all__ = ["METHODS", "track", "track_lap", "clean_tracks",
            "lineage_from_masks", "children", "ancestors", "descendants",
-           "add_generations", "filter_tracks", "to_networkx"]
+           "add_generations", "filter_tracks", "to_networkx",
+           "split_at_divisions", "validate_lineage"]

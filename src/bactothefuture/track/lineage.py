@@ -114,9 +114,95 @@ def filter_tracks(tracked: np.ndarray, lineage: pd.DataFrame,
         keep |= (lineage.parent > 0) | lineage.label.isin(kids)
     drop = set(lineage.label[~keep].astype(int))
     lin = lineage[keep].copy()
-    lin.loc[lin.parent.isin(drop), "parent"] = 0
+    # a dropped mother: reattach to the closest kept ancestor
+    lin["parent"] = [next((a for a in ancestors(lineage, int(i))
+                           if a not in drop), 0)
+                     for i in lin.label]
     out = relabel_lut(tracked, {d: 0 for d in drop})
     return out, lin.reset_index(drop=True)
+
+
+def validate_lineage(lineage: pd.DataFrame,
+                     tracked: np.ndarray | None = None) -> list[str]:
+    """Consistency problems of a lineage (empty list = valid).
+
+    Checks: unique labels, t1 <= t2, every parent exists and ends before
+    its daughter starts, no cell is its own ancestor, and (with
+    ``tracked``) every track is present in the masks exactly from t1 to
+    t2 (gaps allowed inside).
+
+    Parameters:
+        lineage (pd.DataFrame): label, t1, t2, parent.
+        tracked (np.ndarray | None): T(Z)YX masks labelled by track id.
+
+    Returns:
+        list[str]: Human-readable problems.
+    """
+    out = []
+    lin = lineage.set_index("label")
+    dup = lin.index.duplicated()
+    if dup.any():
+        out.append(f"duplicated labels {list(lin.index[dup])}")
+        lin = lin[~dup]
+    for lab, r in lin.iterrows():
+        if r.t1 > r.t2:
+            out.append(f"track {lab}: t1 {r.t1} > t2 {r.t2}")
+        p = int(r.parent)
+        if p == 0:
+            continue
+        if p not in lin.index:
+            out.append(f"track {lab}: parent {p} missing")
+        elif lin.at[p, "t2"] >= r.t1:
+            out.append(f"track {lab}: starts at {r.t1} before parent {p} "
+                       f"ends ({lin.at[p, 't2']})")
+        if lab in ancestors(lineage, int(lab)):
+            out.append(f"track {lab}: is its own ancestor")
+    if tracked is not None:
+        span = lineage_from_masks(tracked).set_index("label")
+        for lab in set(span.index) - set(lin.index):
+            out.append(f"label {lab} in masks but not in lineage")
+        for lab in set(lin.index) - set(span.index):
+            out.append(f"track {lab} in lineage but not in masks")
+        for lab in set(span.index) & set(lin.index):
+            if (span.at[lab, "t1"], span.at[lab, "t2"]) != (
+                    lin.at[lab, "t1"], lin.at[lab, "t2"]):
+                out.append(f"track {lab}: masks span {span.at[lab, 't1']}-"
+                           f"{span.at[lab, 't2']}, lineage says "
+                           f"{lin.at[lab, 't1']}-{lin.at[lab, 't2']}")
+    return out
+
+
+def split_at_divisions(tracked: np.ndarray, births) -> tuple:
+    """Convert "mother keeps her id" lineages to the CTC convention.
+
+    Some trackers (DeLTA, many mother-machine tools) let the mother keep
+    her id after a division and give only the new cell a new id. In the
+    Cell Tracking Challenge convention used here the mother's track ends
+    and *both* daughters start new tracks. This relabels the mother's
+    pixels from the division frame on with a fresh id.
+
+    Parameters:
+        tracked (np.ndarray): T(Z)YX masks labelled by cell id.
+        births (iterable): ``(daughter_id, mother_id, frame)`` per division,
+            ``frame`` = first frame of the daughter.
+
+    Returns:
+        tuple: (relabelled masks copy (int32), lineage DataFrame).
+    """
+    out = np.asarray(tracked).astype(np.int32, copy=True)
+    nxt = int(out.max(initial=0)) + 1
+    current: dict[int, int] = {}   # original mother id -> id in use now
+    parent: dict[int, int] = {}
+    for d, m, f in sorted(births, key=lambda b: b[2]):
+        m_now = current.get(m, m)
+        cont = nxt  # the mother's continuation becomes a new daughter
+        nxt += 1
+        later = out[f:]
+        later[later == m_now] = cont
+        parent[int(d)] = m_now
+        parent[cont] = m_now
+        current[m] = cont
+    return out, lineage_from_masks(out, parent)
 
 
 def clean_tracks(tracked: np.ndarray, lineage: pd.DataFrame, voxel_um=1.0,

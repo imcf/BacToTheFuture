@@ -21,7 +21,7 @@ def test_demo_cli(tmp_path, capsys):
     cells = pd.read_csv(out / "cells.csv")
     for c in ("track_id", "t", "z", "y", "x", "volume_um3", "length_um",
               "shape", "inside", "exit", "speed_um_min", "growth_per_h",
-              "intensity_mean"):
+              "intensity_mean", "parent", "generation", "root"):
         assert c in cells, c
 
 
@@ -30,6 +30,11 @@ def test_demo_quality_and_cache(tmp_path):
     s = p.score()
     assert s["seg_mean_iou"] > 0.7, s
     assert s["division_f1"] >= 0.5, s
+    assert b.validate_lineage(p.lineage, p.tracked) == []
+    # every cell row knows its mother, generation and founder
+    kids = p.cells[p.cells.parent > 0]
+    assert len(kids) and (kids.generation >= 1).all()
+    assert set(kids.parent) <= set(p.lineage.label)
     # second run reuses every cached step and gives the same tracks
     q = b.Pipeline({"output": {"dir": str(tmp_path)}}).run()
     assert np.array_equal(p.tracked, q.tracked)
