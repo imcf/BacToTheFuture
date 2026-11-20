@@ -18,3 +18,6 @@ ctc_eval/
 *.czi
 *.nd2
 *.lif
+
+# pytest temp dirs on network shares
+pytest-cache-files-*/
