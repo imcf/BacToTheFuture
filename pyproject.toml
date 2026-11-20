@@ -61,6 +61,10 @@ test = ["pytest>=7", "matplotlib>=3.7"]
 bttf = "bactothefuture.cli:main"
 bactothefuture = "bactothefuture.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/lguerard/BacToTheFuture"
+Issues = "https://github.com/lguerard/BacToTheFuture/issues"
+
 [tool.hatch.version]
 path = "src/bactothefuture/__init__.py"
 
