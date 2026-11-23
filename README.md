@@ -7,7 +7,7 @@
 
 # BacToTheFuture
 
-*Where we're going, we don't need ground truth* (but it helps).
+*1.21 gigawatts of segmentation power.*
 
 BacToTheFuture segments, tracks and analyses bacteria in 2D and 3D
 time-lapse microscopy. It works for rods, cocci, filaments and curved
