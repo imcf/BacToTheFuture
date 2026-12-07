@@ -76,6 +76,12 @@ def _load_tiff(path: Path):
             xy = tag.value[1] / tag.value[0] if tag else None
             unit = md.get("unit")
             res = tuple(_to_um(v, unit) for v in (md.get("spacing"), xy, xy))
+        elif tf.is_ome:
+            px = tifffile.xml2dict(tf.ome_metadata)["OME"]["Image"]
+            px = (px[0] if isinstance(px, list) else px)["Pixels"]
+            res = tuple(_to_um(px.get(f"PhysicalSize{a}"),
+                               px.get(f"PhysicalSize{a}Unit"))
+                        for a in "ZYX")
     for ax in "TCZYX":
         if ax not in axes:
             arr = arr[None]

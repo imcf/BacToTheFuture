@@ -513,6 +513,7 @@ def test_load_image_units(tmp_path):
     from bactothefuture.io import _load_tiff
 
     assert np.allclose(_load_tiff(ij)[1], (0.2, 0.1686, 0.1686))
+    assert np.allclose(_load_tiff(ome)[1], (0.2, 0.1686, 0.1686))
 
 
 def test_merge_fragments():
