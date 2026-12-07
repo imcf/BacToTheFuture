@@ -21,7 +21,8 @@ __version__ = "0.1.0"
 from ._utils import (cache_dir, enable_logging, um_to_voxels,  # noqa: E402
                      voxel_volume)
 from .cluster import (add_cluster_and_motion, cluster_labels,  # noqa: E402
-                      cluster_membership, escape_tracks, frame_table,
+                      cluster_footprint, cluster_membership,
+                      escape_tracks, frame_table,
                       summary_per_frame)
 from .evaluate import (average_precision, division_scores,  # noqa: E402
                        export_crops, seg_scores, track_scores)
@@ -38,7 +39,8 @@ from .motion import add_motion, fit_msd, msd, track_motility  # noqa: E402
 from .pipeline import Pipeline, load_config, run  # noqa: E402
 from .preprocess import (apply_norm, norm_limits, normalize,  # noqa: E402
                          preprocess, to_isotropic)
-from .registration import apply_drift, estimate_drift  # noqa: E402
+from .registration import (apply_drift, cluster_drift,  # noqa: E402
+                           estimate_drift)
 from .segment import get_segmenter, segment, segment_stack  # noqa: E402
 from .synthetic import (synthetic_cells, synthetic_movie,  # noqa: E402
                         synthetic_rods)
@@ -50,7 +52,7 @@ __all__ = [
     "__version__", "Pipeline", "run", "load_config",
     "load_image", "save_tif", "write_ctc", "read_ctc", "export_trackmate",
     "to_isotropic", "normalize", "norm_limits", "apply_norm", "preprocess",
-    "estimate_drift", "apply_drift",
+    "estimate_drift", "cluster_drift", "apply_drift",
     "segment", "segment_stack", "get_segmenter",
     "filter_by_size", "drop_small_labels", "merge_small", "fill_holes",
     "remove_border", "relabel", "um_to_voxels", "voxel_volume",
@@ -60,7 +62,8 @@ __all__ = [
     "growth_rates", "instantaneous_growth", "cell_cycles",
     "population_growth",
     "add_motion", "msd", "fit_msd", "track_motility",
-    "cluster_labels", "cluster_membership", "add_cluster_and_motion",
+    "cluster_labels", "cluster_membership", "cluster_footprint",
+    "add_cluster_and_motion",
     "summary_per_frame", "frame_table", "escape_tracks",
     "flow_cell_speeds",
     "seg_scores", "average_precision", "division_scores", "track_scores",

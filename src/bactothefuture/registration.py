@@ -45,6 +45,50 @@ def estimate_drift(imgs: np.ndarray, downsample: int = 2,
     return shifts
 
 
+def cluster_drift(masks, voxel_um=1.0, link_um: float = 1.0,
+                  downsample: int = 2) -> np.ndarray:
+    """Shifts that keep the main colony (largest cluster) in place.
+
+    The colony is filled into one blob per frame
+    (:func:`bactothefuture.cluster.cluster_footprint`). In y / x its
+    outline seen from above is matched frame to frame (phase correlation,
+    shifts summed); in z its mean height is kept. Cells outside the colony
+    and cells moving inside it do not pull the registration, and the blob
+    drifts much less over time than with whole-image registration.
+
+    Parameters:
+        masks: T(Z)YX labels.
+        voxel_um (float | sequence): Voxel size (um).
+        link_um (float): Cluster definition (max gap between cells).
+        downsample (int): Stride for the blobs (2 = same result, ~10x
+            faster on 0.1 um voxels).
+
+    Returns:
+        np.ndarray: (T, ndim) shifts in voxels, as :func:`estimate_drift`.
+
+    Works on:
+        2D + t and 3D + t.
+    """
+    from ._utils import as_spacing
+    from .cluster import cluster_footprint
+
+    d = max(1, int(downsample))
+    nd = np.asarray(masks[0]).ndim
+    sl = (slice(None, None, d),) * nd
+    vox = as_spacing(voxel_um, nd) * d
+    blob = [cluster_footprint(np.asarray(m)[sl], vox, link_um)
+            for m in masks]
+    top = np.stack([ndi.gaussian_filter(
+        (b.any(0) if nd == 3 else b).astype(np.float32), 2) for b in blob])
+    shifts = np.zeros((len(blob), nd))
+    shifts[:, -2:] = estimate_drift(top, downsample=1, upsample_factor=10)
+    if nd == 3:  # z: keep the blob's mean height
+        zc = np.array([ndi.center_of_mass(b)[0] if b.any() else np.nan
+                       for b in blob])
+        shifts[:, 0] = np.nan_to_num(zc[0] - zc)
+    return shifts * d
+
+
 def apply_drift(stack: np.ndarray, shifts: np.ndarray,
                 labels: bool = False, inplace: bool = True) -> np.ndarray:
     """Shift every frame of a T(Z)YX stack by ``shifts[t]``.

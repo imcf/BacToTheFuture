@@ -440,3 +440,37 @@ def test_load_image_units(tmp_path):
     from bactothefuture.io import _load_tiff
 
     assert np.allclose(_load_tiff(ij)[1], (0.2, 0.1686, 0.1686))
+
+
+def test_cluster_footprint_registration():
+    # a colony (touching rods) plus more, separate cells that drift the
+    # other way: the footprint follows the colony, all cells do not
+    from bactothefuture.synthetic import draw_capsule
+
+    def frame(shift_x, stray_x):
+        lab = np.zeros((24, 100, 160), np.uint16)
+        for i, (y, x) in enumerate([(20, 40), (31, 40), (20, 66), (31, 66),
+                                    (42, 53)], start=1):
+            draw_capsule(lab, (12, y, x + shift_x), (0, 0, 1), 20, 5, i)
+        for i, x in enumerate(range(20, 140, 20), start=10):  # 2 um apart
+            draw_capsule(lab, (12, 75, x + stray_x), (1, 0, 0), 0, 5, i)
+            draw_capsule(lab, (12, 90, x + stray_x), (1, 0, 0), 0, 5, i + 10)
+        return lab
+
+    f = np.stack([frame(0, 0), frame(4, -6)])  # colony +4 voxels, rest -6
+    fp = np.stack([b.cluster_footprint(m, 0.1, 1.0) for m in f])
+    assert fp[0][12, 25, 53] and not fp[0][12, 75, 20]  # gap in, stray out
+    blur = (0, 2, 2, 2)
+    sh = b.estimate_drift(ndi.gaussian_filter(fp.astype(np.float32), blur),
+                          downsample=1)
+    assert np.allclose(sh[1], (0, 0, -4), atol=0.5), sh
+    allc = b.estimate_drift(ndi.gaussian_filter((f > 0).astype(np.float32),
+                                                blur), downsample=1)
+    assert not np.allclose(allc[1], (0, 0, -4), atol=0.5), allc
+    # the same through cluster_drift (top-view outline + z centroid)
+    cd = b.cluster_drift(f, 0.1, 1.0, downsample=1)
+    assert np.allclose(cd[1], (0, 0, -4), atol=0.5), cd
+    up = np.stack([np.roll(f[0], 3, 0), np.roll(f[1], 3, 0)])
+    up[1] = np.roll(f[1], 5, 0)  # colony also 2 voxels higher in frame 1
+    assert np.allclose(b.cluster_drift(up, 0.1, 1.0, downsample=1)[1],
+                       (-2, 0, -4), atol=0.5)

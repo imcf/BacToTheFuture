@@ -65,6 +65,35 @@ def cluster_membership(masks: np.ndarray, voxel_um=1.0,
                                                  link_um).items()}
 
 
+def cluster_footprint(masks: np.ndarray, voxel_um=1.0,
+                      link_um: float = 1.0) -> np.ndarray:
+    """Filled footprint of the largest cluster of one frame.
+
+    The cells of the largest cluster, with the gaps between them (up to
+    ``link_um``) and enclosed holes filled: the outline of the colony,
+    whatever happens to single cells inside it. Used to register frames
+    on the colony (see :func:`bactothefuture.estimate_drift`).
+
+    Parameters:
+        masks (np.ndarray): (Z)YX labels of one frame.
+        voxel_um (float | sequence): Voxel size (um).
+        link_um (float): Max gap between two cells of the same cluster.
+
+    Returns:
+        np.ndarray: Boolean (Z)YX mask.
+    """
+    masks = np.asarray(masks)
+    keep = [k for k, v in cluster_membership(masks, voxel_um,
+                                             link_um).items() if v]
+    if not keep:
+        return np.zeros(masks.shape, bool)
+    s = as_spacing(voxel_um, masks.ndim)
+    r = link_um / 2
+    near = ndi.distance_transform_edt(~np.isin(masks, keep), sampling=s) <= r
+    near = ndi.binary_fill_holes(near)
+    return ndi.distance_transform_edt(near, sampling=s) > r  # shrink back
+
+
 def add_cluster(df: pd.DataFrame, masks: np.ndarray, voxel_um=1.0,
                 link_um: float = 1.0, id_name: str = "track_id"):
     """Add ``cluster`` (rank, 1 = largest) and ``inside`` columns."""
