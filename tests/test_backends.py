@@ -112,3 +112,20 @@ def test_dl_segmenters_2d(method):
     seg = b.get_segmenter(method, gpu=False)
     lab = seg(img)
     assert lab.shape == img.shape and lab.max() > 0
+
+
+def test_trackastra_max_distance_keeps_cells():
+    # cells moving 3 voxels / frame: max_distance=1 allows no link, but
+    # every cell must still be in the output (as one-frame tracks)
+    pytest.importorskip("trackastra")
+    from bactothefuture.track.trackastra import track_trackastra
+
+    img, m = b.synthetic_rods(shape=(40, 80, 80), n=12)[:2]
+    imgs = np.stack([np.roll(img, 3 * i, 2) for i in range(3)])
+    masks = np.stack([np.roll(m, 3 * i, 2) for i in range(3)])
+    n = len(np.unique(m)) - 1
+    lin, tr = track_trackastra(imgs, masks, device="cpu", max_distance=10)
+    assert len(lin) == n  # linked over all 3 frames
+    lin, tr = track_trackastra(imgs, masks, device="cpu", max_distance=1)
+    assert len(lin) == 3 * n and (lin.t1 == lin.t2).all()
+    assert all(np.array_equal(tr[t] > 0, masks[t] > 0) for t in range(3))
