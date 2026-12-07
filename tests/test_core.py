@@ -417,3 +417,26 @@ def test_save_and_load_tif(tmp_path):
     arr, vox, names = b.io._load_tiff(tmp_path / "m.tif")
     assert arr.shape == (3, 1, 4, 16, 16)
     assert np.allclose(vox, (0.5, 0.1, 0.1), atol=1e-4)
+
+
+def test_load_image_units(tmp_path):
+    # pixel sizes stored in nm must come back in um (OME and ImageJ TIFF)
+    import tifffile
+
+    a = np.zeros((2, 3, 8, 8), np.uint8)  # TZYX
+    ome = tmp_path / "nm.ome.tif"
+    tifffile.imwrite(ome, a, ome=True, metadata={
+        "axes": "TZYX", "PhysicalSizeZ": 200.0, "PhysicalSizeZUnit": "nm",
+        "PhysicalSizeY": 168.6, "PhysicalSizeYUnit": "nm",
+        "PhysicalSizeX": 168.6, "PhysicalSizeXUnit": "nm"})
+    data, voxel, _ = b.load_image(ome)
+    assert data.shape == (2, 1, 3, 8, 8)
+    assert np.allclose(voxel, (0.2, 0.1686, 0.1686)), voxel
+
+    ij = tmp_path / "nm.tif"
+    tifffile.imwrite(ij, a, imagej=True, resolution=(1 / 168.6, 1 / 168.6),
+                     metadata={"axes": "TZYX", "spacing": 200.0,
+                               "unit": "nm"})
+    from bactothefuture.io import _load_tiff
+
+    assert np.allclose(_load_tiff(ij)[1], (0.2, 0.1686, 0.1686))

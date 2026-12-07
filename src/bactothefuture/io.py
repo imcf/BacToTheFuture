@@ -36,7 +36,30 @@ def load_image(path, scene: int | str | None = None):
     if scene is not None:
         img.set_scene(scene)
     pps = img.physical_pixel_sizes
-    return img.dask_data, (pps.Z, pps.Y, pps.X), list(img.channel_names)
+    voxel = (pps.Z, pps.Y, pps.X)
+    if path.name.lower().endswith((".ome.tif", ".ome.tiff")):
+        # bioio returns OME-TIFF sizes in the file's unit (nm, mm, ...)
+        px = img.ome_metadata.images[img.current_scene_index].pixels
+        units = (px.physical_size_z_unit, px.physical_size_y_unit,
+                 px.physical_size_x_unit)
+        voxel = tuple(_to_um(v, getattr(u, "value", u))
+                      for v, u in zip(voxel, units))
+    return img.dask_data, voxel, list(img.channel_names)
+
+
+_UM_PER = {"pm": 1e-6, "nm": 1e-3, "um": 1.0, "µm": 1.0, "μm": 1.0,
+           "micron": 1.0, "microns": 1.0, "mm": 1e3, "cm": 1e4, "m": 1e6}
+
+
+def _to_um(value, unit):
+    """Length in um; ``unit`` None (= um) or one of ``_UM_PER``."""
+    if value is None:
+        return None
+    unit = "um" if unit is None else str(unit).strip().replace("\\u00B5", "µ")
+    if unit not in _UM_PER:
+        raise ValueError(f"unknown length unit {unit!r}: set the voxel size "
+                         "by hand")
+    return float(value) * _UM_PER[unit]
 
 
 def _load_tiff(path: Path):
@@ -51,7 +74,8 @@ def _load_tiff(path: Path):
             md = tf.imagej_metadata
             tag = tf.pages[0].tags.get("XResolution")
             xy = tag.value[1] / tag.value[0] if tag else None
-            res = (md.get("spacing"), xy, xy)
+            unit = md.get("unit")
+            res = tuple(_to_um(v, unit) for v in (md.get("spacing"), xy, xy))
     for ax in "TCZYX":
         if ax not in axes:
             arr = arr[None]
