@@ -27,6 +27,15 @@ def _principal_axes(df: pd.DataFrame, nd: int) -> np.ndarray:
     return out
 
 
+def _axis_lengths_3d(df: pd.DataFrame) -> tuple:
+    """Major / minor axis lengths of 3D objects, as skimage, clipped at 0."""
+    cols = [f"inertia_tensor-{i}-{j}" for i in range(3) for j in range(3)]
+    ev = np.linalg.eigvalsh(df[cols].to_numpy().reshape(-1, 3, 3))[:, ::-1]
+    major = np.sqrt(10 * np.clip(ev[:, 0] + ev[:, 1] - ev[:, 2], 0, None))
+    minor = np.sqrt(10 * np.clip(-ev[:, 0] + ev[:, 1] + ev[:, 2], 0, None))
+    return major, minor
+
+
 def _skeleton_length(labels: np.ndarray, spacing: np.ndarray,
                      ids) -> dict:
     """Approximate centre-line length (um) of every object.
@@ -86,10 +95,10 @@ def measure(labels: np.ndarray, voxel_um=1.0, intensity=None,
     nd = labels.ndim
     s = as_spacing(voxel_um, nd)
     ax = spatial_axes(nd)
-    props = ["label", "centroid", "area", "axis_major_length",
-             "axis_minor_length", "inertia_tensor"]
+    props = ["label", "centroid", "area", "inertia_tensor"]
     if nd == 2:
-        props += ["orientation", "solidity", "perimeter", "eccentricity"]
+        props += ["axis_major_length", "axis_minor_length", "orientation",
+                  "solidity", "perimeter", "eccentricity"]
     props += list(extra_properties)
     if labels.max(initial=0) == 0:
         return pd.DataFrame(columns=[id_name, *ax])
@@ -100,8 +109,13 @@ def measure(labels: np.ndarray, voxel_um=1.0, intensity=None,
         out[a] = p[f"centroid-{i}"]  # already in um (spacing)
     size_col = "volume_um3" if nd == 3 else "area_um2"
     out[size_col] = p["area"]
-    out["length_um"] = p["axis_major_length"]
-    out["width_um"] = p["axis_minor_length"]
+    if nd == 2:
+        out["length_um"] = p["axis_major_length"]
+        out["width_um"] = p["axis_minor_length"]
+    else:
+        # skimage's 3D axis lengths take sqrt of values that rounding makes
+        # slightly negative for flat / needle objects (math domain error)
+        out["length_um"], out["width_um"] = _axis_lengths_3d(p)
     out["aspect_ratio"] = out.length_um / out.width_um.clip(lower=1e-9)
     if nd == 2:
         out["orientation"] = np.degrees(p["orientation"])

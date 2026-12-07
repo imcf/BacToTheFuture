@@ -277,6 +277,22 @@ def test_measure_anisotropic():
     assert np.isclose(p.volume_um3[0], 4 * 0.5 * 1.0 * 2.0)
 
 
+def test_measure_degenerate_3d():
+    # a diagonal 1-voxel line: skimage's axis_minor_length raises
+    # "math domain error" on it (rounding gives sqrt of a tiny negative)
+    from skimage.draw import line_nd
+    from skimage.measure import regionprops
+
+    lab = np.zeros((20, 60, 60), np.uint16)
+    lab[line_nd((1, 17, 28), (8, 24, 1))] = 1  # crashes skimage 0.1 um
+    lab[12:16, 30:40, 30:50] = 2  # normal box: must match skimage
+    p = b.measure(lab, 0.1).set_index("label")
+    assert p.at[1, "width_um"] >= 0 and p.at[1, "length_um"] > 2
+    r = regionprops(lab, spacing=(0.1,) * 3)[1]
+    assert np.isclose(p.at[2, "length_um"], r.axis_major_length)
+    assert np.isclose(p.at[2, "width_um"], r.axis_minor_length)
+
+
 def test_growth_rates_exponential():
     t = np.arange(10)
     df = pd.DataFrame({"track_id": 1, "t": t,
