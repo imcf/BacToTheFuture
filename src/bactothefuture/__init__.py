@@ -32,7 +32,8 @@ from .growth import (cell_cycles, growth_rates,  # noqa: E402
 from .io import (export_trackmate, load_image, read_ctc,  # noqa: E402
                  save_tif, write_ctc)
 from .labels import (drop_small_labels, fill_holes,  # noqa: E402
-                     filter_by_size, merge_small, relabel, remove_border)
+                     filter_by_size, merge_fragments, merge_small,
+                     relabel, remove_border, split_by_cores)
 from .measure import (classify_shape, measure, measure_stack,  # noqa: E402
                       track_table)
 from .motion import add_motion, fit_msd, msd, track_motility  # noqa: E402
@@ -54,7 +55,9 @@ __all__ = [
     "to_isotropic", "normalize", "norm_limits", "apply_norm", "preprocess",
     "estimate_drift", "cluster_drift", "apply_drift",
     "segment", "segment_stack", "get_segmenter",
-    "filter_by_size", "drop_small_labels", "merge_small", "fill_holes",
+    "filter_by_size", "drop_small_labels", "merge_fragments", "merge_small",
+    "split_by_cores",
+    "fill_holes",
     "remove_border", "relabel", "um_to_voxels", "voxel_volume",
     "track", "track_lap", "clean_tracks", "lineage_from_masks",
     "validate_lineage", "split_at_divisions", "add_generations",

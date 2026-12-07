@@ -182,6 +182,155 @@ def merge_small(labels: np.ndarray, min_size: int,
     return _per_frame(_merge_small, labels, stack, min_size=min_size)
 
 
+def merge_fragments(labels: np.ndarray, img: np.ndarray, voxel_um=1.0,
+                    min_ratio: float = 0.8, max_length_um: float = 5.0,
+                    max_width_um: float = 1.6,
+                    max_height_um: float | None = None,
+                    min_ratio_xy: float | None = None,
+                    min_contact: int = 20,
+                    stack: bool = False) -> np.ndarray:
+    """Merge touching pieces of one cell (fixes over-segmentation).
+
+    Two touching labels are merged when the image is bright where they
+    meet (pieces of one cell meet inside it; two cells meet across a dark
+    gap) and the merged object is still one rod: not longer than
+    ``max_length_um`` nor wider than ``max_width_um``. Pairs are merged
+    brightest contact first, so a cell cut in several pieces is rebuilt.
+
+    In 3D, length and width are measured on the object seen from above
+    (YX projection) and the height (z extent) separately: z blur makes
+    cells look tall, which would otherwise count as length.
+
+    Parameters:
+        labels (np.ndarray): (Z)YX labels.
+        img (np.ndarray): Matching intensity image.
+        voxel_um (float | sequence): Voxel size (um).
+        min_ratio (float): Mean intensity on the contact / mean intensity
+            of the dimmer object. Lower = more merges.
+        max_length_um (float): Longest plausible cell (before division).
+        max_width_um (float): Widest plausible cell; rejects side-by-side
+            merges.
+        max_height_um (float | None): 3D only: tallest plausible object
+            (z extent, blur included); rejects cells stacked in z.
+        min_ratio_xy (float | None): 3D only: stricter ``min_ratio`` for
+            pieces that touch mostly side to side (in y / x) rather than
+            along z. In a colony one cell layer thick, top / bottom pieces
+            are nearly always one cell blurred in z, while neighbours in
+            the layer touch side to side. None = ``min_ratio``.
+        min_contact (int): Minimum contact (voxel faces); ignores corners.
+        stack (bool): Treat axis 0 as time.
+
+    Returns:
+        np.ndarray: Copy with merged labels (ids of merged pieces reused).
+    """
+    if stack:
+        return np.stack([merge_fragments(m, i, voxel_um, min_ratio,
+                                         max_length_um, max_width_um,
+                                         max_height_um, min_ratio_xy,
+                                         min_contact)
+                         for m, i in zip(labels, img)])
+    import pandas as pd
+
+    from ._utils import UnionFind, as_spacing
+    from .measure import measure
+
+    m = np.asarray(labels)
+    im = np.asarray(img, np.float32)
+    if m.max(initial=0) == 0:
+        return m.copy()
+    parts = []
+    for ax in range(m.ndim):  # every face between two different labels
+        lo = tuple(slice(None, -1) if a == ax else slice(None)
+                   for a in range(m.ndim))
+        hi = tuple(slice(1, None) if a == ax else slice(None)
+                   for a in range(m.ndim))
+        la, lb = m[lo], m[hi]
+        sel = (la > 0) & (lb > 0) & (la != lb)
+        parts.append(pd.DataFrame({
+            "i": np.minimum(la[sel], lb[sel]),
+            "j": np.maximum(la[sel], lb[sel]),
+            "v": (im[lo][sel] + im[hi][sel]) / 2,
+            "z": ax == 0 and m.ndim == 3}))
+    faces = pd.concat(parts)
+    if faces.empty:
+        return m.copy()
+    pairs = faces.groupby(["i", "j"]).agg(
+        mean=("v", "mean"), size=("v", "size"), zfrac=("z", "mean"),
+    ).reset_index()
+    inside = ndi.mean(im, m, np.arange(m.max() + 1))
+    pairs["ratio"] = pairs["mean"] / np.minimum(inside[pairs.i],
+                                                inside[pairs.j])
+    need = np.where(pairs.zfrac >= 0.5, min_ratio,
+                    min_ratio if min_ratio_xy is None else min_ratio_xy)
+    pairs = pairs[(pairs["size"] >= min_contact)
+                  & (pairs.ratio >= need)].sort_values("ratio",
+                                                       ascending=False)
+    boxes = ndi.find_objects(m)
+    spacing = as_spacing(voxel_um, m.ndim)
+    uf, members = UnionFind(), {}
+    for i, j in zip(pairs.i, pairs.j):
+        ri, rj = uf.find(int(i)), uf.find(int(j))
+        if ri == rj:
+            continue
+        grp = members.get(ri, [ri]) + members.get(rj, [rj])
+        box = tuple(slice(min(boxes[k - 1][a].start for k in grp),
+                          max(boxes[k - 1][a].stop for k in grp))
+                    for a in range(m.ndim))
+        obj = np.isin(m[box], grp)
+        if m.ndim == 3:
+            if max_height_um is not None and (
+                    obj.any((1, 2)).sum() * spacing[0] > max_height_um):
+                continue
+            p = measure(obj.any(0).astype(np.uint8), spacing[1:])
+        else:
+            p = measure(obj.astype(np.uint8), spacing)
+        if (p.length_um.iloc[0] > max_length_um
+                or p.width_um.iloc[0] > max_width_um):
+            continue
+        uf.union(ri, rj)
+        members[ri] = grp
+        members.pop(rj, None)
+    lut = np.arange(m.max() + 1, dtype=m.dtype)
+    for root, grp in members.items():
+        lut[grp] = root
+    n = sum(len(g) - 1 for g in members.values())
+    log.info("merge_fragments: %d merges", n)
+    return lut[m]
+
+
+def split_by_cores(labels: np.ndarray, cores: np.ndarray,
+                   img: np.ndarray) -> np.ndarray:
+    """Split objects that hold several cores (fixes under-segmentation).
+
+    ``labels`` is a loose segmentation (full cells, but touching cells
+    fused), ``cores`` a strict one of the same image (one small core per
+    cell, e.g. Omnipose at a higher ``mask_threshold``). Every object of
+    ``labels`` is cut by a watershed on the image from the cores inside
+    it; objects without a core are kept whole. Pieces of one cell cut
+    apart can be rejoined with :func:`merge_fragments` afterwards.
+
+    Parameters:
+        labels (np.ndarray): (Z)YX loose labels.
+        cores (np.ndarray): Matching strict labels.
+        img (np.ndarray): Matching intensity image.
+
+    Returns:
+        np.ndarray: New labels (int32), same foreground as ``labels``.
+    """
+    from skimage.segmentation import watershed
+
+    m = np.asarray(labels)
+    seeds = np.where(m > 0, cores, 0).astype(np.int32)
+    has = np.zeros(int(m.max()) + 1, bool)
+    has[np.unique(m[seeds > 0])] = True
+    lone = (m > 0) & ~has[m]
+    seeds[lone] = m[lone] + int(cores.max())
+    out = watershed(-np.asarray(img, np.float32), seeds, mask=m > 0)
+    log.info("split_by_cores: %d -> %d objects",
+             len(np.unique(m)) - 1, len(np.unique(out)) - 1)
+    return out.astype(np.int32)
+
+
 def expand(labels: np.ndarray, distance: float,
            stack: bool = False) -> np.ndarray:
     """Grow labels by ``distance`` voxels without overlap (skimage)."""

@@ -255,6 +255,24 @@ def test_clean_tracks():
     assert b.validate_lineage(new, m2) == []
 
 
+def test_split_by_cores():
+    """Two cells fused in one label are split at their cores; a coreless
+    object stays whole; the foreground is unchanged."""
+    img = np.zeros((20, 40), np.float32)
+    img[5:15, 2:18] = img[5:15, 22:38] = 1.0
+    img[5:15, 18:22] = 0.5  # dimmer contact between the two cells
+    img[2:4, 2:6] = 1.0  # small coreless object
+    loose = np.zeros(img.shape, np.int32)
+    loose[5:15, 2:38] = 1
+    loose[2:4, 2:6] = 2
+    cores = np.zeros_like(loose)
+    cores[8:12, 6:12], cores[8:12, 28:34] = 1, 2
+    out = b.split_by_cores(loose, cores, img)
+    assert ((out > 0) == (loose > 0)).all()
+    assert len(np.unique(out[loose == 1])) == 2
+    assert out[8, 8] != out[8, 30]
+    assert len(np.unique(out[loose == 2])) == 1
+
 # -- measurements, growth, motion, clusters ----------------------------------
 def test_measure_rod_shape():
     lab = np.zeros((30, 80, 80), np.uint16)
@@ -440,6 +458,58 @@ def test_load_image_units(tmp_path):
     from bactothefuture.io import _load_tiff
 
     assert np.allclose(_load_tiff(ij)[1], (0.2, 0.1686, 0.1686))
+
+
+def test_merge_fragments():
+    # rod cut in two -> merged; two rods side by side and two rods end to
+    # end, touching -> kept apart (dim contact: cells are dim at the edge)
+    from skimage.segmentation import find_boundaries
+
+    from bactothefuture.synthetic import draw_capsule
+
+    true = np.zeros((30, 90, 120), np.uint16)
+    draw_capsule(true, (15, 20, 40), (0, 0, 1), 25, 5, 1)  # 3.5 um rod
+    draw_capsule(true, (15, 50, 40), (0, 0, 1), 25, 5, 3)  # side by side
+    draw_capsule(true, (15, 59, 40), (0, 0, 1), 25, 5, 4)
+    draw_capsule(true, (15, 80, 25), (0, 0, 1), 25, 5, 5)  # end to end
+    draw_capsule(true, (15, 80, 58), (0, 0, 1), 25, 5, 6)
+    core = (true > 0) & ~find_boundaries(true)
+    img = ndi.gaussian_filter(ndi.distance_transform_edt(core), 1)
+    lab = true.copy()
+    lab[:, :, 40:][lab[:, :, 40:] == 1] = 2  # cut the first rod in half
+    out = b.merge_fragments(lab, img, 0.1)
+    assert out[15, 20, 30] == out[15, 20, 50]  # halves merged
+    assert len(np.unique(out)) - 1 == 5
+    assert np.array_equal(out > 0, lab > 0)
+    # without the intensity test, the shape limits still block both
+    out = b.merge_fragments(lab, img, 0.1, min_ratio=0)
+    assert out[15, 80, 25] != out[15, 80, 58]  # length seen from above
+    assert out[15, 50, 40] != out[15, 59, 40]  # width seen from above
+
+
+def test_merge_fragments_z_blur():
+    # a cell made 5 um tall by z blur, cut into a top and a bottom piece:
+    # merged (length is measured from above), unless max_height_um forbids
+    from bactothefuture.synthetic import draw_capsule
+
+    lab = np.zeros((70, 40, 80), np.uint16)
+    for z in range(10, 60):  # 4 um rod, 5 um tall streak
+        draw_capsule(lab[z], (20, 40), (0, 1), 30, 5, 1)
+    img = ndi.gaussian_filter(ndi.distance_transform_edt(lab > 0), 1)
+    lab[35:][lab[35:] == 1] = 2
+    out = b.merge_fragments(lab, img, 0.1)
+    assert len(np.unique(out)) - 1 == 1
+    out = b.merge_fragments(lab, img, 0.1, max_height_um=4.0)
+    assert len(np.unique(out)) - 1 == 2
+    # z contact: a strict side-to-side threshold does not apply to it
+    out = b.merge_fragments(lab, img, 0.1, min_ratio_xy=5.0)
+    assert len(np.unique(out)) - 1 == 1
+    # the same cell cut lengthwise (side contact) needs min_ratio_xy
+    lab2 = (lab > 0).astype(np.uint16)
+    lab2[:, :, 40:][lab2[:, :, 40:] == 1] = 2
+    assert len(np.unique(b.merge_fragments(lab2, img, 0.1))) - 1 == 1
+    out = b.merge_fragments(lab2, img, 0.1, min_ratio_xy=5.0)
+    assert len(np.unique(out)) - 1 == 2
 
 
 def test_cluster_footprint_registration():
