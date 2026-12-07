@@ -260,6 +260,18 @@ precision), divisions and CTC tracking metrics after each change. The
 synthetic movies give ground truth for quick regression tests
 (`pixi run test`).
 
+## Releasing
+
+1. Set `__version__` in `src/bactothefuture/__init__.py` and merge to
+   `main` of `imcf/BacToTheFuture`.
+2. Tag and push: `git tag v0.2.0 && git push upstream v0.2.0`.
+
+`.github/workflows/publish.yml` then builds the package, writes the
+release notes from the conventional commits (git-cliff, `cliff.toml`),
+creates the GitHub release and publishes to PyPI. A tag that does not
+match `__version__` fails the run. An existing tag can be released by
+hand: Actions > Publish > Run workflow.
+
 ## Acknowledgements
 
 The BCM3D post-processing is adapted from
