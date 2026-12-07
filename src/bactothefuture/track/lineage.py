@@ -10,7 +10,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
-from scipy.spatial.distance import cdist
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from .._utils import UnionFind, relabel_lut
 
@@ -205,10 +207,82 @@ def split_at_divisions(tracked: np.ndarray, births) -> tuple:
     return out, lineage_from_masks(out, parent)
 
 
+def _gap_matches(pe: np.ndarray, te: np.ndarray, ps: np.ndarray,
+                 ts: np.ndarray, max_gap: int, max_step_um: float,
+                 size_ratio: tuple | None = None,
+                 max_exact: int = 4_000_000) -> list:
+    """One-to-one linking of track ends to later track starts.
+
+    Only feasible pairs are built (1 <= dt <= max_gap + 1, distance
+    <= max_step_um * dt, optional size ratio), found with a KD-tree over
+    (z, y, x, scaled t); each connected component of candidates is then
+    solved exactly (greedily above ``max_exact``). Avoids the dense ends x
+    starts matrix (116 GiB for ~1e5 tracks).
+
+    Parameters:
+        pe, ps (np.ndarray): (N, 3) end / (M, 3) start positions (um).
+        te, ts (np.ndarray): End / start frame indices.
+        max_gap (int): Missing frames that may be bridged.
+        max_step_um (float): Max displacement per frame.
+        size_ratio (tuple | None): (end sizes, start sizes, max ratio).
+        max_exact (int): Largest component (ends x starts) solved
+            exactly; bigger ones are linked cheapest first.
+
+    Returns:
+        list: (end index, start index) pairs.
+    """
+    r = max_step_um * (max_gap + 1)
+    k = r / (max_gap + 1)  # t scale: the 4D ball holds every feasible pair
+    te, ts = np.asarray(te, float), np.asarray(ts, float)
+    sm = cKDTree(np.c_[pe, te * k]).sparse_distance_matrix(
+        cKDTree(np.c_[ps, ts * k]), r * np.sqrt(2), output_type="ndarray")
+    i, j = sm["i"], sm["j"]
+    dt = ts[j] - te[i]
+    dist = np.linalg.norm(pe[i] - ps[j], axis=1)
+    ok = (dt >= 1) & (dt <= max_gap + 1) & (dist <= max_step_um * dt)
+    if size_ratio is not None:
+        ve, vs, q = size_ratio
+        ok &= (np.minimum(ve[i], vs[j]) / np.maximum(ve[i], vs[j])
+               >= 1 / q)
+    i, j, cost = i[ok], j[ok], dist[ok] + 1e-3 * dt[ok]
+    if not len(i):
+        return []
+    # Exact assignment per connected component of the candidate graph.
+    # shortcut: components over max_exact cells (heavily fragmented tracks
+    # chain into one giant component) are linked greedily, cheapest
+    # first; a sparse LAP solver (min_weight_full_bipartite_matching)
+    # would be exact but takes hours at 1e5 fragments.
+    ne = len(pe)
+    g = coo_matrix((np.ones(len(i)), (i, ne + j)),
+                   shape=(ne + len(ps),) * 2)
+    comp = connected_components(g, directed=False)[1][i]
+    order = np.argsort(comp, kind="stable")
+    out = []
+    for idx in np.split(order, np.flatnonzero(np.diff(comp[order])) + 1):
+        ui, ii = np.unique(i[idx], return_inverse=True)
+        uj, jj = np.unique(j[idx], return_inverse=True)
+        if len(ui) * len(uj) <= max_exact:
+            c = np.full((len(ui), len(uj)), np.inf)
+            c[ii, jj] = cost[idx]
+            c[np.isinf(c)] = 1e9
+            out += [(int(ui[a]), int(uj[b]))
+                    for a, b in zip(*linear_sum_assignment(c))
+                    if c[a, b] < 1e9]
+            continue
+        used_e, used_s = set(), set()
+        for e in idx[np.argsort(cost[idx], kind="stable")]:
+            if i[e] not in used_e and j[e] not in used_s:
+                used_e.add(i[e])
+                used_s.add(j[e])
+                out.append((int(i[e]), int(j[e])))
+    return out
+
+
 def clean_tracks(tracked: np.ndarray, lineage: pd.DataFrame, voxel_um=1.0,
                  vol_tol: float = 0.5, min_ratio: float = 0.4,
                  min_cycle_frames: int = 0, max_gap: int = 2,
-                 max_step_um: float = 2.0):
+                 max_step_um: float = 2.0,
+                 gap_size_ratio: float | None = None):
     """Remove implausible divisions and close gaps in tracks.
 
     1. **Divisions** are kept only if the daughters' summed volume matches
@@ -220,7 +294,8 @@ def clean_tracks(tracked: np.ndarray, lineage: pd.DataFrame, voxel_um=1.0,
        continuations.
     2. **Gaps**: a track that ends is joined to a track that starts
        1..``max_gap``+1 frames later, within ``max_step_um`` per frame
-       (one-to-one, closest first).
+       and, with ``gap_size_ratio``, of similar size (one-to-one, closest
+       first).
 
     Parameters:
         tracked (np.ndarray): T(Z)YX masks labelled by track id. Relabelled
@@ -232,6 +307,10 @@ def clean_tracks(tracked: np.ndarray, lineage: pd.DataFrame, voxel_um=1.0,
         min_cycle_frames (int): Shortest plausible cell cycle (frames).
         max_gap (int): Missing frames that may be bridged.
         max_step_um (float): Max displacement per frame for gap closing.
+        gap_size_ratio (float | None): Gap closing only joins objects whose
+            sizes differ less than this factor (e.g. 1.5: smaller / larger
+            >= 1 / 1.5). Distance alone happily joins a track to a
+            neighbour, which makes zig-zag tracks. None = no size check.
 
     Returns:
         tuple: (new lineage DataFrame, tracked, dict of counts).
@@ -288,17 +367,16 @@ def clean_tracks(tracked: np.ndarray, lineage: pd.DataFrame, voxel_um=1.0,
             starts.append(s)
     if ends and starts:
         er, sr = last.loc[ends], first.loc[starts]
-        dt = sr.t.to_numpy()[None, :] - er.t.to_numpy()[:, None]
-        dist = cdist(er[pos].to_numpy(float), sr[pos].to_numpy(float))
-        ok = (dt >= 1) & (dt <= max_gap + 1) & (dist <= max_step_um * dt)
-        cost = np.where(ok, dist + 1e-3 * dt, 1e9)
-        r, c = linear_sum_assignment(cost)
-        for i, j in zip(r, c):
-            if cost[i, j] < 1e9:
-                a, b = er.index[i], sr.index[j]
-                if uf.find(a) != uf.find(b):
-                    uf.union(a, b)
-                    n["gaps_closed"] += 1
+        ratio = None if gap_size_ratio is None else (
+            er[size].to_numpy(float), sr[size].to_numpy(float),
+            gap_size_ratio)
+        for i, j in _gap_matches(er[pos].to_numpy(float), er.t.to_numpy(),
+                                 sr[pos].to_numpy(float), sr.t.to_numpy(),
+                                 max_gap, max_step_um, ratio):
+            a, b = er.index[i], sr.index[j]
+            if uf.find(a) != uf.find(b):
+                uf.union(a, b)
+                n["gaps_closed"] += 1
 
     # relabel masks in place and rebuild the lineage
     lut = np.arange(int(tracked.max()) + 1, dtype=tracked.dtype)
@@ -306,7 +384,7 @@ def clean_tracks(tracked: np.ndarray, lineage: pd.DataFrame, voxel_um=1.0,
         lut[i] = uf.find(i)
     for t in range(len(tracked)):
         tracked[t] = lut[tracked[t]]
-    span = tt.assign(track_id=lut[tt.track_id.to_numpy()]).groupby(
+    span = tt.assign(track_id=lut[tt.track_id.to_numpy(int)]).groupby(
         "track_id").t.agg(["min", "max"])
     new_parent = {int(lut[c]): int(lut[m]) for c, m in keep_parent.items()}
     lin = pd.DataFrame({"label": span.index.astype(int),

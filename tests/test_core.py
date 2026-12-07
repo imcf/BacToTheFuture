@@ -255,6 +255,61 @@ def test_clean_tracks():
     assert b.validate_lineage(new, m2) == []
 
 
+def test_clean_tracks_gap_size():
+    # a track ends; nearby, a 3x bigger object starts: distance alone joins
+    # them, the size check does not; a same-size object is still joined
+    m = np.zeros((3, 10, 30, 60), np.int32)
+    m[0, 2:6, 2:6, 2:6] = 1
+    m[2, 2:6, 2:6, 4:16] = 2  # 3x the volume, 1 um away
+    lin = pd.DataFrame({"label": [1, 2], "t1": [0, 2], "t2": [0, 2],
+                        "parent": [0, 0]})
+    n = b.clean_tracks(m.copy(), lin, 0.5, max_step_um=5.0)[2]
+    assert n["gaps_closed"] == 1
+    n = b.clean_tracks(m.copy(), lin, 0.5, max_step_um=5.0,
+                       gap_size_ratio=1.5)[2]
+    assert n["gaps_closed"] == 0
+    m[2] = 0
+    m[2, 2:6, 2:6, 4:8] = 2  # same size
+    n = b.clean_tracks(m.copy(), lin, 0.5, max_step_um=5.0,
+                       gap_size_ratio=1.5)[2]
+    assert n["gaps_closed"] == 1
+
+
+@pytest.mark.parametrize("q", [None, 1.5])
+def test_gap_matches_equals_dense(q):
+    """Sparse gap matching reaches the dense assignment's optimum."""
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+
+    from bactothefuture.track.lineage import _gap_matches
+
+    rng = np.random.default_rng(0)
+    pe, ps = rng.uniform(0, 30, (300, 3)), rng.uniform(0, 30, (280, 3))
+    te, ts = rng.integers(0, 20, 300), rng.integers(0, 20, 280)
+    ve, vs = rng.uniform(1, 3, 300), rng.uniform(1, 3, 280)
+    dt = ts[None] - te[:, None]
+    d = cdist(pe, ps)
+    ok = (dt >= 1) & (dt <= 3) & (d <= 2.0 * dt)
+    if q is not None:
+        ok &= (np.minimum(ve[:, None], vs) / np.maximum(ve[:, None], vs)
+               >= 1 / q)
+    c = np.where(ok, d + 1e-3 * dt, 1e9)
+    dense = [(i, j) for i, j in zip(*linear_sum_assignment(c))
+             if c[i, j] < 1e9]
+    sparse = _gap_matches(pe, te, ps, ts, 2, 2.0,
+                          None if q is None else (ve, vs, q))
+    assert len(sparse) == len(dense)
+    assert np.isclose(sum(c[i, j] for i, j in sparse),
+                      sum(c[i, j] for i, j in dense))
+    # greedy path (components too big for an exact solve): still
+    # one-to-one, feasible, and nearly as many links
+    greedy = _gap_matches(pe, te, ps, ts, 2, 2.0,
+                          None if q is None else (ve, vs, q), max_exact=0)
+    e, s_ = zip(*greedy)
+    assert len(set(e)) == len(e) and len(set(s_)) == len(s_)
+    assert all(c[i, j] < 1e9 for i, j in greedy)
+    assert len(greedy) >= 0.9 * len(dense)
+
 def test_split_by_cores():
     """Two cells fused in one label are split at their cores; a coreless
     object stays whole; the foreground is unchanged."""
