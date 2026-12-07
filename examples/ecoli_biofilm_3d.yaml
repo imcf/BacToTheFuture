@@ -1,0 +1,44 @@
+# Dense 3D E. coli colony (spinning disk, deconvolved), 10 min per frame.
+# Needs: pip install 'bactothefuture[io,bcm3d,trackastra]'
+#        bttf download-bcm3d models
+input:
+  path: movie.ome.tiff
+  channel: 0
+  frames: [0, 20]         # start small
+  dt_s: 600
+
+preprocess:
+  iso_um: 0.1             # BCM3D models are trained on 100 nm voxels
+  denoise_um: 0.05
+  background_um: 1.0      # a bit more than half a cell width
+  depth_max_gain: 3.0     # signal loss deep in the colony
+
+segment:
+  method: bcm3d
+  params:
+    model_dir: models
+    name: bcm3d_ecoli     # or bcm3d_shewanella
+  # E. coli is ~1-2 um^3; newborn cells ~half the smallest one
+  min_cell_um3: 0.5
+
+register:
+  enabled: true           # remove colony / stage drift
+
+track:
+  method: trackastra
+  params:
+    device: cuda
+    batch_size: 1         # >1 can hit the Windows GPU watchdog
+
+clean:
+  vol_tol: 0.5
+  min_ratio: 0.4
+  min_cycle_frames: 2
+  max_gap: 2
+  max_step_um: 2.0
+
+analysis:
+  link_um: 1.0
+
+output:
+  dir: output_ecoli

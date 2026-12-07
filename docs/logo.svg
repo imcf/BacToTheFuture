@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160" role="img" aria-label="BacToTheFuture logo: a petri dish with bacteria leaving speed trails">
+  <defs>
+    <radialGradient id="dish" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#1b2a4a"/>
+      <stop offset="100%" stop-color="#0b1222"/>
+    </radialGradient>
+    <linearGradient id="trail" x1="0" x2="1">
+      <stop offset="0%" stop-color="#ff7a18" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ff7a18" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="trail2" x1="0" x2="1">
+      <stop offset="0%" stop-color="#35d0ff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#35d0ff" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <!-- petri dish -->
+  <circle cx="80" cy="80" r="66" fill="url(#dish)" stroke="#9fb3d1" stroke-width="4"/>
+  <circle cx="80" cy="80" r="58" fill="none" stroke="#9fb3d1" stroke-opacity="0.35" stroke-width="2"/>
+  <!-- speed trails -->
+  <rect x="22" y="58" width="52" height="5" rx="2.5" fill="url(#trail)"/>
+  <rect x="30" y="68" width="44" height="3" rx="1.5" fill="url(#trail)"/>
+  <rect x="26" y="96" width="46" height="4" rx="2" fill="url(#trail2)"/>
+  <!-- a rod (dividing) and a coccus pair -->
+  <rect x="74" y="54" width="40" height="18" rx="9" fill="#ffb347" stroke="#ff7a18" stroke-width="2"/>
+  <line x1="94" y1="55" x2="94" y2="71" stroke="#ff7a18" stroke-width="2" stroke-dasharray="3 2"/>
+  <circle cx="84" cy="98" r="9" fill="#7fe3ff" stroke="#35d0ff" stroke-width="2"/>
+  <circle cx="101" cy="98" r="9" fill="#7fe3ff" stroke="#35d0ff" stroke-width="2"/>
+  <!-- track with time ticks -->
+  <path d="M110 118 q12 -8 22 -2" fill="none" stroke="#c8f560" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="110" cy="118" r="2.5" fill="#c8f560"/>
+  <circle cx="132" cy="116" r="2.5" fill="#c8f560"/>
+  <!-- wordmark -->
+  <text x="164" y="78" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="800" fill="#ff7a18">Bac</text>
+  <text x="236" y="78" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="300" fill="#4a5a78">To</text>
+  <text x="276" y="78" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="300" fill="#4a5a78">The</text>
+  <text x="164" y="118" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="800" fill="#35a7d6">Future</text>
+  <text x="166" y="142" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#7a869a">segment · track · grow · escape</text>
+</svg>

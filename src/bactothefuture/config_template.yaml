@@ -1,0 +1,59 @@
+# BacToTheFuture pipeline configuration. Run with:  bttf run config.yaml
+# Every key is optional; missing keys use the defaults shown here.
+
+input:
+  path: null              # czi / nd2 / lif / ome-tiff / tiff; null = demo
+  channel: 0              # channel with the bacteria signal
+  scene: null             # scene / series index (multi-position files)
+  voxel_um: null          # [z, y, x] in um if the metadata is missing/wrong
+  frames: null            # [start, stop] frames to process; null = all
+  crop: null              # [[z0, z1], [y0, y1], [x0, x1]] to test on
+  dt_s: 60.0              # time between frames (s)
+
+preprocess:
+  iso_um: null            # resample to cubic voxels (e.g. 0.1 for BCM3D)
+  denoise_um: 0.0         # Gaussian sigma
+  background_um: null     # haze removal radius, ~half a cell width
+  depth_max_gain: null    # even out signal loss deep in a 3D colony
+  clahe_um: null          # local contrast (slow in 3D)
+  deconv_sigma_um: null   # Richardson-Lucy with a Gaussian PSF [z, y, x]
+  normalize: [1, 99.8]    # percentiles of the first frame, used for all
+
+segment:
+  # threshold | watershed | spots | omnipose | cellpose | stardist | bcm3d
+  method: watershed
+  params:                 # passed to load_<method> / segment_<method>
+    seed_h_um: 0.1        # watershed: neck depth that splits two cells
+  min_cell_um3: 0.3       # drop smaller objects (um^2 for 2D data)
+  max_cell_um3: null
+  merge_small: false      # merge small fragments into neighbours instead
+  remove_border: false    # drop cells touching the image border
+  fill_holes: true
+
+register:
+  enabled: false          # remove stage / colony drift before tracking
+  downsample: 2
+
+track:
+  method: lap             # lap | trackastra | ultrack
+  params:
+    max_step_um: 3.0      # largest displacement between two frames
+    max_gap: 1            # missing frames that may be bridged
+    cost: distance        # lap: distance | overlap | mixed
+    divisions: true
+    division_vol_tol: 0.5 # daughters' volumes sum to the mother's +-50 %
+
+clean: null               # e.g. {vol_tol: 0.5, min_ratio: 0.4, max_gap: 2}
+
+analysis:
+  link_um: 1.0            # cells closer than this form a cluster; null=off
+  growth: true            # growth rates, cell cycles
+  motility: true          # path length, straightness, speeds
+  skeleton: false         # centre-line length (curved cells, filaments)
+
+output:
+  dir: bttf_output
+  cache: true             # reuse a step's results if its settings match
+  trackmate: true         # tracks.xml for Fiji > TrackMate
+  ctc: true               # Cell Tracking Challenge folder
+  tif: true               # masks.tif and tracked.tif
