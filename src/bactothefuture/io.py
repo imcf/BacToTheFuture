@@ -1,4 +1,13 @@
-"""Reading microscopy files and writing results (TIFF, CTC, TrackMate)."""
+"""Read microscopy files and write results (TIFF, CTC, TrackMate).
+
+Contents:
+
+- `load_image`: open any microscopy file as a lazy TCZYX array.
+- `save_tif`: ImageJ-compatible TIFF with axes and voxel size.
+- `write_ctc`, `read_ctc`: Cell Tracking Challenge folders.
+- `export_trackmate`: TrackMate XML for Fiji.
+- `tracks_to_napari`: data and graph for `viewer.add_tracks`.
+"""
 
 from __future__ import annotations
 
@@ -14,16 +23,47 @@ from ._utils import as_spacing, require
 def load_image(path, scene: int | str | None = None):
     """Open a microscopy file as a lazy TCZYX array.
 
-    Uses ``bioio`` (czi, nd2, lif, ome-tiff, ...) when installed, otherwise
-    ``tifffile`` for plain TIFF files.
+    Uses `bioio` (czi, nd2, lif, ome-tiff, ...) when installed, otherwise
+    `tifffile` for plain TIFF files. OME-TIFF voxel sizes are converted to
+    um whatever unit the file uses.
 
-    Parameters:
-        path (str | Path): Image file.
-        scene (int | str | None): Scene / series to open (bioio only).
+    Parameters
+    ----------
+    path : str or Path
+        Image file.
+    scene : int or str or None, optional
+        Scene / series to open, `bioio` only (default None).
 
-    Returns:
-        tuple: (TCZYX array (dask with bioio, numpy otherwise), voxel size
-        (z, y, x) in um with None for missing entries, channel names).
+    Returns
+    -------
+    array : np.ndarray
+        TCZYX array (dask with `bioio`, numpy otherwise).
+    voxel_um : tuple
+        Voxel size (z, y, x) in um, None for missing entries.
+    channels : list of str
+        Channel names.
+
+    Raises
+    ------
+    ImportError
+        If the file is not a TIFF and `bioio` is not installed.
+
+    See Also
+    --------
+    save_tif : Write a TIFF.
+
+    Examples
+    --------
+    >>> import tempfile, os
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     p = os.path.join(d, "a.tif")
+    ...     bttf.save_tif(p, np.zeros((2, 8, 8), np.uint16), "TYX",
+    ...                   voxel_um=0.5)
+    ...     arr, voxel, names = bttf.load_image(p)
+    >>> arr.shape, voxel[1:], names  # doctest: +SKIP
+    ((2, 1, 1, 8, 8), (0.5, 0.5), ['C0'])
     """
     path = Path(path)
     try:
@@ -52,7 +92,25 @@ _UM_PER = {"pm": 1e-6, "nm": 1e-3, "um": 1.0, "µm": 1.0, "μm": 1.0,
 
 
 def _to_um(value, unit):
-    """Length in um; ``unit`` None (= um) or one of ``_UM_PER``."""
+    """Convert a length to um.
+
+    Parameters
+    ----------
+    value : float or None
+        Length in `unit`; None is passed through.
+    unit : str or None
+        One of the units in `_UM_PER`, None meaning um.
+
+    Returns
+    -------
+    float or None
+        Length in um.
+
+    Raises
+    ------
+    ValueError
+        If the unit is unknown.
+    """
     if value is None:
         return None
     unit = "um" if unit is None else str(unit).strip().replace("\\u00B5", "µ")
@@ -63,7 +121,19 @@ def _to_um(value, unit):
 
 
 def _load_tiff(path: Path):
-    """TIFF fallback: axes from ImageJ / OME metadata when present."""
+    """Load a TIFF as TCZYX, reading the voxel size from ImageJ / OME metadata.
+
+    Parameters
+    ----------
+    path : Path
+        TIFF file.
+
+    Returns
+    -------
+    tuple
+        TCZYX numpy array, voxel size (z, y, x) in um (None when unknown)
+        and channel names.
+    """
     import tifffile
 
     with tifffile.TiffFile(path) as tf:
@@ -93,30 +163,75 @@ def _load_tiff(path: Path):
 
 def save_tif(path, data: np.ndarray, axes: str = "TZYX",
              voxel_um=None) -> None:
-    """Write an ImageJ-compatible TIFF with axes (and voxel size).
+    """Write an ImageJ-compatible TIFF with axes and voxel size.
 
-    Parameters:
-        path (str | Path): Output file.
-        data (np.ndarray): Array; labels are stored as uint16 when they fit,
-            float images as float32.
-        axes (str): Axes of ``data`` (ImageJ order, e.g. "TZYX", "TYX").
-        voxel_um (float | sequence | None): Voxel size for the metadata.
+    Integer and boolean arrays are stored as uint16; other arrays as
+    float32. Labels above 65535 are stored as uint32 in an OME-TIFF
+    instead, as ImageJ TIFFs cannot hold 32-bit integers; axes and voxel
+    size are kept (Fiji opens it with Bio-Formats).
+
+    Parameters
+    ----------
+    path : str or Path
+        Output file.
+    data : np.ndarray
+        Array to save; labels are stored as uint16 when they fit (uint32
+        otherwise), float images as float32.
+    axes : str, optional
+        Axes of `data` in ImageJ order, e.g. "TZYX" or "TYX"
+        (default "TZYX").
+    voxel_um : float or sequence of float or None, optional
+        Voxel size in um for the metadata (default None).
+
+    See Also
+    --------
+    load_image : Read it back.
+
+    Examples
+    --------
+    >>> import os, tempfile
+    >>> import numpy as np
+    >>> import tifffile
+    >>> import bactothefuture as bttf
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     p = os.path.join(d, "a.tif")
+    ...     bttf.save_tif(p, np.ones((2, 8, 8), int), "TYX", voxel_um=0.5)
+    ...     tifffile.imread(p).dtype.name
+    'uint16'
+
+    Labels above 65535 keep their values and the voxel size:
+
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     p = os.path.join(d, "big.tif")
+    ...     bttf.save_tif(p, np.full((2, 8, 8), 70000), "TYX", voxel_um=0.5)
+    ...     with tifffile.TiffFile(p) as f:
+    ...         a = f.asarray()
+    ...         ome = f.ome_metadata
+    ...     print(a.dtype.name, int(a.max()), 'PhysicalSizeX="0.5"' in ome)
+    uint32 70000 True
     """
     import tifffile
 
     data = np.asarray(data)
     if data.dtype.kind in "iub":
         dtype = np.uint16 if data.max(initial=0) < 2 ** 16 else np.uint32
-        if dtype == np.uint32:  # ImageJ cannot store 32-bit integers
-            tifffile.imwrite(path, data.astype(dtype))
-            return
         data = data.astype(dtype)
     else:
         data = data.astype(np.float32)
+    n = sum(a in "ZYX" for a in axes)
+    s = None if voxel_um is None else as_spacing(voxel_um, n)
+    if data.dtype == np.uint32:
+        # ImageJ cannot store 32-bit integers: OME-TIFF keeps the axes and
+        # voxel size (Fiji opens it with Bio-Formats)
+        md = {"axes": axes}
+        if s is not None:
+            md.update({f"PhysicalSize{a}": float(v)
+                       for a, v in zip("ZYX"[-n:], s)})
+            md.update({f"PhysicalSize{a}Unit": "µm" for a in "ZYX"[-n:]})
+        tifffile.imwrite(path, data, ome=True, metadata=md)
+        return
     kw, md = {}, {"axes": axes}
-    if voxel_um is not None:
-        n = sum(a in "ZYX" for a in axes)
-        s = as_spacing(voxel_um, n)
+    if s is not None:
         kw["resolution"] = (1 / s[-1], 1 / s[-2])
         md["unit"] = "um"
         if n == 3:
@@ -129,16 +244,39 @@ def save_tif(path, data: np.ndarray, axes: str = "TZYX",
 # --------------------------------------------------------------------------
 def write_ctc(masks: np.ndarray, lineage: pd.DataFrame, folder,
               txt: str = "res_track.txt") -> Path:
-    """Write track-labelled masks + lineage in Cell Tracking Challenge format.
+    """Write masks and lineage in Cell Tracking Challenge format.
 
-    Parameters:
-        masks (np.ndarray): T(Z)YX masks labelled by track id.
-        lineage (pd.DataFrame): label, t1, t2, parent.
-        folder (str | Path): Output folder (``mask000.tif``, ...).
-        txt (str): "res_track.txt" for results, "man_track.txt" for GT.
+    Parameters
+    ----------
+    masks : np.ndarray
+        T(Z)YX masks labelled by track id.
+    lineage : pd.DataFrame
+        Lineage with `label`, `t1`, `t2`, `parent`.
+    folder : str or Path
+        Output folder, created if missing; frames are written as
+        `mask000.tif`, ...
+    txt : str, optional
+        Lineage file name: "res_track.txt" for results, "man_track.txt" for
+        ground truth (default "res_track.txt").
 
-    Returns:
-        Path: The folder.
+    Returns
+    -------
+    Path
+        The folder.
+
+    See Also
+    --------
+    read_ctc : Read a CTC folder back.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=2, shape=(32, 32), n=1)
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     f = bttf.write_ctc(labs, lin, d)
+    ...     print(sorted(p.name for p in f.iterdir())[-3:])
+    ['mask000.tif', 'mask001.tif', 'res_track.txt']
     """
     import tifffile
 
@@ -154,14 +292,37 @@ def write_ctc(masks: np.ndarray, lineage: pd.DataFrame, folder,
 
 
 def read_ctc(folder, txt: str | None = None):
-    """Read a Cell Tracking Challenge result / ground-truth folder.
+    """Read a Cell Tracking Challenge result or ground-truth folder.
 
-    Parameters:
-        folder (str | Path): Folder with ``mask*.tif`` / ``man_track*.tif``.
-        txt (str | None): Lineage file; found automatically if None.
+    Parameters
+    ----------
+    folder : str or Path
+        Folder with `mask*.tif` (or `man_track*.tif`) frames and a
+        `*_track.txt` lineage file.
+    txt : str or None, optional
+        Lineage file name; found automatically when None (default None).
 
-    Returns:
-        tuple: (masks T(Z)YX int32, lineage DataFrame).
+    Returns
+    -------
+    masks : np.ndarray
+        T(Z)YX int32 masks.
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+
+    See Also
+    --------
+    write_ctc : Write a CTC folder.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=2, shape=(32, 32), n=1)
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     _ = bttf.write_ctc(labs, lin, d)
+    ...     masks, lin2 = bttf.read_ctc(d)
+    >>> masks.shape, lin2.columns.tolist()
+    ((2, 32, 32), ['label', 't1', 't2', 'parent'])
     """
     import tifffile
 
@@ -201,6 +362,20 @@ _TRACK_FEATURES = [
 
 
 def _features(tag: str, feats) -> list[str]:
+    """Return the XML lines declaring the TrackMate features of one tag.
+
+    Parameters
+    ----------
+    tag : str
+        Enclosing tag, e.g. "SpotFeatures".
+    feats : iterable of tuple
+        (feature, name, dimension, isint) entries.
+
+    Returns
+    -------
+    list of str
+        XML lines.
+    """
     out = [f"      <{tag}>"]
     for f, name, dim, isint in feats:
         out.append(f'        <Feature feature="{f}" name="{name}" '
@@ -219,17 +394,40 @@ def export_trackmate(table: pd.DataFrame, lineage: pd.DataFrame | None,
     track and from a mother's last spot to each daughter's first spot.
     TrackMate tracks are lineage trees (a mother and all its descendants).
 
-    Parameters:
-        table (pd.DataFrame): From :func:`bactothefuture.measure.measure`
-            on track-labelled masks: track_id, t, (z,) y, x in um, and
-            optionally volume_um3 / area_um2 for the spot radius.
-        lineage (pd.DataFrame | None): label, t1, t2, parent.
-        path (str | Path): Output ``.xml`` file.
-        dt_s (float): Frame interval (s).
-        image_path (str | None): Image to reference in the settings.
+    Parameters
+    ----------
+    table : pd.DataFrame
+        From `bttf.measure` on track-labelled masks: `track_id`, `t`,
+        (`z`,) `y`, `x` in um, and optionally `volume_um3` / `area_um2`
+        for the spot radius (else 1.0).
+    lineage : pd.DataFrame or None
+        Lineage with `label`, `t1`, `t2`, `parent`; None for no divisions.
+    path : str or Path
+        Output `.xml` file.
+    dt_s : float, optional
+        Frame interval, in s (default 1.0).
+    image_path : str or None, optional
+        Image to reference in the settings (default None).
 
-    Returns:
-        Path: The written file.
+    Returns
+    -------
+    Path
+        The written file.
+
+    See Also
+    --------
+    tracks_to_napari : Same tracks for napari.
+
+    Examples
+    --------
+    >>> import os, tempfile
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=2, shape=(32, 32), n=1)
+    >>> tab = bttf.track_table(labs, 1.0)
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     p = bttf.export_trackmate(tab, lin, os.path.join(d, "t.xml"))
+    ...     print(p.read_text().splitlines()[1][:10])
+    <TrackMate
     """
     from ._utils import UnionFind
 
@@ -305,16 +503,39 @@ def export_trackmate(table: pd.DataFrame, lineage: pd.DataFrame | None,
 
 
 def tracks_to_napari(table: pd.DataFrame, lineage=None, voxel_um=None):
-    """Data and graph for ``viewer.add_tracks``.
+    """Convert a track table to the data and graph of `viewer.add_tracks`.
 
-    Parameters:
-        table (pd.DataFrame): track_id, t, (z,) y, x (um).
-        lineage (pd.DataFrame | None): For the division graph.
-        voxel_um (float | sequence | None): Divide positions by this to
-            get voxels (use with the layer ``scale``); None keeps um.
+    Parameters
+    ----------
+    table : pd.DataFrame
+        Table with `track_id`, `t`, (`z`,) `y`, `x` in um.
+    lineage : pd.DataFrame or None, optional
+        Lineage for the division graph (default None).
+    voxel_um : float or sequence of float or None, optional
+        Divide positions by this to get voxels (use with the layer
+        `scale`); None keeps um (default None).
 
-    Returns:
-        tuple: (array [track_id, t, (z,) y, x], graph {daughter: [mother]}).
+    Returns
+    -------
+    data : np.ndarray
+        Array with columns `track_id`, `t`, (`z`,) `y`, `x`.
+    graph : dict of int to list of int
+        Daughter to `[mother]`, only for tracks present in `table`.
+
+    See Also
+    --------
+    export_trackmate : Export for Fiji.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> tab = pd.DataFrame({"track_id": [1, 2], "t": [0, 1],
+    ...                     "y": [2.0, 4.0], "x": [2.0, 4.0]})
+    >>> lin = pd.DataFrame({"label": [1, 2], "parent": [0, 1]})
+    >>> data, graph = bttf.io.tracks_to_napari(tab, lin, voxel_um=2.0)
+    >>> data.tolist(), graph
+    ([[1.0, 0.0, 1.0, 1.0], [2.0, 1.0, 2.0, 2.0]], {2: [1]})
     """
     ax = [a for a in ("z", "y", "x") if a in table]
     pos = table[ax].to_numpy(float)
