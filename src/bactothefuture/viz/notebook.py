@@ -1,4 +1,8 @@
-"""Jupyter widgets (no napari needed)."""
+"""Jupyter widgets (no napari needed).
+
+Needs the optional `ipywidgets` and `matplotlib` packages and a notebook
+front end.
+"""
 
 from __future__ import annotations
 
@@ -8,16 +12,33 @@ from .._utils import require
 
 
 def ortho_viewer(rows: list, alpha: float = 0.35):
-    """Slider viewer with XY / XZ / ZY slices of 3D volumes.
+    """Build a slider viewer with XY / XZ / ZY slices of 3D volumes.
 
-    Parameters:
-        rows (list): ``(title, image, labels_or_None)`` tuples. All volumes
-            must have the same ZYX shape. Each image is scaled to its own
-            99.8th percentile; labels are drawn over it.
-        alpha (float): Initial label overlay opacity.
+    Each row of the grid shows one volume in three orthogonal slices, with
+    red crosshairs marking the position of the other two. Sliders move the
+    slice position along z, y and x and set the label overlay opacity.
 
-    Returns:
-        ipywidgets interactive widget (z, y, x and overlay sliders).
+    Parameters
+    ----------
+    rows : list of tuple
+        `(title, image, labels_or_None)` tuples. All volumes must have the
+        same ZYX shape. Each image is scaled to its own 99.8th percentile;
+        labels are drawn over it.
+    alpha : float, optional
+        Initial label overlay opacity, from 0 to 1 (default 0.35).
+
+    Returns
+    -------
+    ipywidgets.widgets.interaction.interactive
+        Widget with z, y, x and overlay sliders; display it in a notebook.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.viz.notebook import ortho_viewer
+    >>> vol = np.random.rand(8, 16, 16)
+    >>> lab = (vol > 0.9).astype(int)
+    >>> widget = ortho_viewer([("demo", vol, lab)])  # doctest: +SKIP
     """
     w = require("ipywidgets")
     plt = require("matplotlib.pyplot")
@@ -28,9 +49,32 @@ def ortho_viewer(rows: list, alpha: float = 0.35):
             for _, im, _ in rows]
 
     def planes(a, z, y, x):  # XY at z, XZ at y, ZY at x (y stays vertical)
+        """Return the XY, XZ and ZY slices of volume `a`.
+
+        Parameters
+        ----------
+        a : np.ndarray
+            ZYX volume.
+        z, y, x : int
+            Slice positions.
+
+        Returns
+        -------
+        tuple of np.ndarray
+            XY slice at z, XZ slice at y, ZY slice at x.
+        """
         return a[z], a[:, y], a[:, :, x].T
 
     def show(z, y, x, alpha):
+        """Draw every row of the grid at slice position (z, y, x).
+
+        Parameters
+        ----------
+        z, y, x : int
+            Slice positions.
+        alpha : float
+            Label overlay opacity.
+        """
         fig, ax = plt.subplots(len(rows), 3, squeeze=False,
                                figsize=(15, 4.3 * len(rows)),
                                gridspec_kw={"width_ratios": [X, X, Z]})
@@ -59,6 +103,20 @@ def ortho_viewer(rows: list, alpha: float = 0.35):
         plt.show()
 
     def slider(n, name):
+        """Return an integer slider over `n` positions, starting mid-way.
+
+        Parameters
+        ----------
+        n : int
+            Number of positions.
+        name : str
+            Slider description.
+
+        Returns
+        -------
+        ipywidgets.IntSlider
+            The slider.
+        """
         return w.IntSlider(value=n // 2, min=0, max=n - 1, description=name,
                            continuous_update=False,
                            layout=w.Layout(width="60%"))

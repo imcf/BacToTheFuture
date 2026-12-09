@@ -1,10 +1,27 @@
-"""Command line interface: ``bttf`` (or ``bactothefuture``).
+"""Command line interface: `bttf` (or `bactothefuture`).
 
-    bttf run config.yaml          run a pipeline
-    bttf init-config config.yaml  write a commented template
-    bttf demo out_dir             synthetic movie through the pipeline
-    bttf info movie.czi           shape, voxel size, channels
-    bttf download-bcm3d models    fetch BCM3D 2.0 trained models
+Subcommands:
+
+```text
+bttf run config.yaml          run a pipeline
+bttf init-config config.yaml  write a commented template
+bttf demo out_dir             synthetic movie through the pipeline
+bttf info movie.czi           shape, voxel size, channels
+bttf download-bcm3d models    fetch BCM3D 2.0 trained models
+```
+
+Add `-q` before the subcommand to silence progress messages and
+`--version` to print the version.
+
+Examples
+--------
+>>> from bactothefuture.cli import main
+>>> try:
+...     main(["--version"])
+... except SystemExit as e:
+...     print(e.code)
+BacToTheFuture 0.1.0 - Where we're going, we don't need ground truth.
+0
 """
 
 from __future__ import annotations
@@ -21,6 +38,19 @@ TAGLINE = "Where we're going, we don't need ground truth."
 
 
 def _run(a) -> int:
+    """Run a pipeline from a config file (`bttf run`).
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Parsed arguments: `config` and optional `output` (replaces
+        `output.dir`).
+
+    Returns
+    -------
+    int
+        Exit code (0).
+    """
     from .pipeline import Pipeline
 
     p = Pipeline(a.config)
@@ -35,6 +65,19 @@ def _run(a) -> int:
 
 
 def _init(a) -> int:
+    """Write the config template (`bttf init-config`).
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Parsed arguments: `path` and `force`.
+
+    Returns
+    -------
+    int
+        Exit code: 0 on success, 1 if the file exists and `force` is not
+        set.
+    """
     from .pipeline import config_template
 
     out = Path(a.path)
@@ -47,6 +90,18 @@ def _init(a) -> int:
 
 
 def _demo(a) -> int:
+    """Run the pipeline on a synthetic movie and print scores (`bttf demo`).
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Parsed arguments: `output` folder.
+
+    Returns
+    -------
+    int
+        Exit code (0).
+    """
     from .pipeline import Pipeline
 
     p = Pipeline({"output": {"dir": a.output},
@@ -60,6 +115,18 @@ def _demo(a) -> int:
 
 
 def _info(a) -> int:
+    """Print shape, voxel size and channels of an image (`bttf info`).
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Parsed arguments: `path` of the image file.
+
+    Returns
+    -------
+    int
+        Exit code (0).
+    """
     from .io import load_image
 
     data, voxel, names = load_image(a.path)
@@ -70,6 +137,18 @@ def _info(a) -> int:
 
 
 def _bcm3d(a) -> int:
+    """Download the BCM3D 2.0 models (`bttf download-bcm3d`).
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Parsed arguments: destination `path`.
+
+    Returns
+    -------
+    int
+        Exit code (0).
+    """
     from .segment.bcm3d import download_bcm3d
 
     print(f"models in {download_bcm3d(a.path).resolve()}")
@@ -77,7 +156,33 @@ def _bcm3d(a) -> int:
 
 
 def main(argv=None) -> int:
-    """Entry point of the ``bttf`` command."""
+    """Run the `bttf` command line.
+
+    Parses the arguments, enables progress logging unless `-q` is given
+    and calls the chosen subcommand (`run`, `init-config`, `demo`, `info`
+    or `download-bcm3d`).
+
+    Parameters
+    ----------
+    argv : sequence of str or None, optional
+        Arguments without the program name (default None, which reads
+        `sys.argv`).
+
+    Returns
+    -------
+    int
+        Exit code of the subcommand.
+
+    Examples
+    --------
+    >>> from bactothefuture.cli import main
+    >>> import tempfile, os
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     p = os.path.join(d, "config.yaml")
+    ...     main(["-q", "init-config", p])  # doctest: +ELLIPSIS
+    wrote ...config.yaml
+    0
+    """
     ap = argparse.ArgumentParser(
         prog="bttf", description=f"BacToTheFuture: bacteria segmentation "
         f"and tracking. {TAGLINE}")

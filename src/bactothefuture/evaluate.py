@@ -1,7 +1,15 @@
 """Scores against hand-corrected ground truth.
 
-Workflow: :func:`export_crops` -> correct the labels by hand (napari /
-Fiji) -> :func:`seg_scores` / :func:`track_scores` after every change.
+Workflow: `export_crops` -> correct the labels by hand (napari / Fiji)
+-> `seg_scores` / `track_scores` after every change.
+
+Contents:
+
+- `export_crops`: save image and label crops to correct.
+- `match_labels`, `seg_scores`, `seg_scores_stack`, `average_precision`:
+  instance segmentation metrics.
+- `track_scores`: CTC tracking metrics with `traccuracy` (optional).
+- `division_scores`: division detection without `traccuracy`.
 """
 
 from __future__ import annotations
@@ -17,19 +25,42 @@ from .io import write_ctc
 
 def export_crops(imgs: np.ndarray, masks: np.ndarray, crops: dict,
                  out_dir) -> Path:
-    """Save image + label crops to correct by hand.
+    """Save image and label crops to correct by hand.
 
-    Writes ``<name>_img.tif`` and ``<name>_labels.tif`` per crop. Correct
-    the labels (each cell keeps one id over time, daughters get new ids)
-    and save them as ``<name>_gt.tif`` in the same folder.
+    Writes `<name>_img.tif` and `<name>_labels.tif` per crop. Correct the
+    labels (each cell keeps one id over time, daughters get new ids) and
+    save them as `<name>_gt.tif` in the same folder.
 
-    Parameters:
-        imgs, masks (np.ndarray): T(Z)YX image and label stacks.
-        crops (dict): name -> tuple of slices (t, (z,) y, x).
-        out_dir: Output folder.
+    Parameters
+    ----------
+    imgs : np.ndarray
+        T(Z)YX image stack.
+    masks : np.ndarray
+        T(Z)YX label stack.
+    crops : dict
+        Crop name to tuple of slices `(t, (z,) y, x)`.
+    out_dir : str or Path
+        Output folder, created if missing.
 
-    Returns:
-        Path: The folder.
+    Returns
+    -------
+    Path
+        The output folder.
+
+    See Also
+    --------
+    seg_scores : Score the corrected labels.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, _ = bttf.synthetic_movie(n_t=2, shape=(32, 32), n=1)
+    >>> crops = {"a": (slice(0, 2), slice(0, 16), slice(0, 16))}
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     out = bttf.export_crops(imgs, labs, crops, d)
+    ...     print(sorted(p.name for p in out.iterdir()))
+    ['a_img.tif', 'a_labels.tif']
     """
     from .io import save_tif
 
@@ -43,11 +74,36 @@ def export_crops(imgs: np.ndarray, masks: np.ndarray, crops: dict,
 
 
 def match_labels(gt: np.ndarray, pred: np.ndarray):
-    """IoU of every overlapping (gt, pred) label pair.
+    """Compute the IoU of every overlapping (gt, pred) label pair.
 
-    Returns:
-        pd.DataFrame: gt, pred, intersection, iou, frac_gt (of the gt
-        object covered), frac_pred.
+    Parameters
+    ----------
+    gt : np.ndarray
+        Ground-truth labels (0 = background).
+    pred : np.ndarray
+        Predicted labels of the same shape (0 = background).
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per overlapping pair: `gt`, `pred`, `intersection`, `iou`,
+        `frac_gt` (fraction of the gt object covered) and `frac_pred`.
+
+    See Also
+    --------
+    seg_scores : Scores built on these matches.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.evaluate import match_labels
+    >>> gt = np.zeros((4, 4), int)
+    >>> gt[:2, :2] = 1
+    >>> pred = np.zeros((4, 4), int)
+    >>> pred[:2, :3] = 7
+    >>> m = match_labels(gt, pred)
+    >>> m["gt"].tolist(), m["pred"].tolist(), m.iou.round(2).tolist()
+    ([1], [7], [0.67])
     """
     g, p = np.asarray(gt).ravel(), np.asarray(pred).ravel()
     gid, gsz = np.unique(g[g > 0], return_counts=True)
@@ -68,16 +124,44 @@ def match_labels(gt: np.ndarray, pred: np.ndarray):
 
 def seg_scores(gt: np.ndarray, pred: np.ndarray,
                iou_thr: float = 0.5) -> dict:
-    """Instance segmentation scores of a label image vs ground truth.
+    """Score an instance segmentation against ground truth.
 
-    Parameters:
-        gt, pred (np.ndarray): Label arrays of the same shape (0 = bg).
-        iou_thr (float): IoU needed for a match (>= 0.5 makes it unique).
+    A predicted cell matches a true one when their IoU is above `iou_thr`.
 
-    Returns:
-        dict: n_gt, n_pred, tp, fp, fn, precision, recall, f1, mean_iou
-        (of matches), splits (gt cells covered >= 20 % by 2+ predicted
-        cells) and merges (predicted cells covering >= 20 % of 2+ gt cells).
+    Parameters
+    ----------
+    gt : np.ndarray
+        Ground-truth labels (0 = background).
+    pred : np.ndarray
+        Predicted labels of the same shape (0 = background).
+    iou_thr : float, optional
+        IoU needed for a match; values >= 0.5 make matches unique
+        (default 0.5).
+
+    Returns
+    -------
+    dict
+        `n_gt`, `n_pred`, `tp`, `fp`, `fn`, `precision`, `recall`, `f1`,
+        `mean_iou` (of the matches), `splits` (gt cells covered >= 20 % by
+        2+ predicted cells) and `merges` (predicted cells covering >= 20 %
+        of 2+ gt cells).
+
+    See Also
+    --------
+    average_precision : AP over several IoU thresholds.
+    seg_scores_stack : One row per frame.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> gt = np.zeros((4, 8), int)
+    >>> gt[:2, :2], gt[:2, 4:6] = 1, 2
+    >>> pred = np.zeros((4, 8), int)
+    >>> pred[:2, :2] = 1
+    >>> s = bttf.seg_scores(gt, pred)
+    >>> s["tp"], s["fp"], s["fn"], s["precision"], s["recall"]
+    (1, 0, 1, 1.0, 0.5)
     """
     gt, pred = np.asarray(gt), np.asarray(pred)
     n_gt = len(np.unique(gt[gt > 0]))
@@ -98,7 +182,35 @@ def seg_scores(gt: np.ndarray, pred: np.ndarray,
 
 def seg_scores_stack(gt: np.ndarray, pred: np.ndarray,
                      iou_thr: float = 0.5) -> pd.DataFrame:
-    """:func:`seg_scores` for every frame of a T(Z)YX stack."""
+    """Score every frame of a T(Z)YX stack with `seg_scores`.
+
+    Parameters
+    ----------
+    gt : np.ndarray
+        Ground-truth T(Z)YX labels.
+    pred : np.ndarray
+        Predicted T(Z)YX labels.
+    iou_thr : float, optional
+        IoU needed for a match (default 0.5).
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per frame: `t` and the `seg_scores` entries.
+
+    See Also
+    --------
+    seg_scores : Score of one frame.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> gt = np.zeros((2, 4, 4), int)
+    >>> gt[:, :2, :2] = 1
+    >>> bttf.evaluate.seg_scores_stack(gt, gt).f1.tolist()
+    [1.0, 1.0]
+    """
     return pd.DataFrame([dict(t=t, **seg_scores(np.asarray(g),
                                                 np.asarray(p), iou_thr))
                          for t, (g, p) in enumerate(zip(gt, pred))])
@@ -106,12 +218,37 @@ def seg_scores_stack(gt: np.ndarray, pred: np.ndarray,
 
 def average_precision(gt: np.ndarray, pred: np.ndarray,
                       thresholds=(0.5, 0.6, 0.7, 0.8, 0.9)) -> dict:
-    """Average precision TP / (TP + FP + FN) at several IoU thresholds.
+    """Compute TP / (TP + FP + FN) at several IoU thresholds.
 
-    The metric used by Cellpose / StarDist / Omnipose papers.
+    The metric used by the Cellpose / StarDist / Omnipose papers.
 
-    Returns:
-        dict: {threshold: AP}, plus "mean".
+    Parameters
+    ----------
+    gt : np.ndarray
+        Ground-truth labels (0 = background).
+    pred : np.ndarray
+        Predicted labels of the same shape (0 = background).
+    thresholds : sequence of float, optional
+        IoU thresholds (default 0.5 to 0.9 in steps of 0.1).
+
+    Returns
+    -------
+    dict
+        Threshold to AP, plus `"mean"` (mean over the thresholds). A
+        threshold with no cell at all scores 1.0.
+
+    See Also
+    --------
+    seg_scores : Detailed scores at one threshold.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> gt = np.zeros((4, 4), int)
+    >>> gt[:2, :2] = 1
+    >>> bttf.average_precision(gt, gt, thresholds=(0.5, 0.9))
+    {0.5: 1.0, 0.9: 1.0, 'mean': 1.0}
     """
     out = {}
     for th in thresholds:
@@ -124,18 +261,44 @@ def average_precision(gt: np.ndarray, pred: np.ndarray,
 
 def track_scores(gt_masks, gt_lineage, pred_masks, pred_lineage,
                  work_dir="ctc_eval") -> dict:
-    """Tracking metrics (CTC TRA / DET, division F1) with ``traccuracy``.
+    """Compute tracking metrics (CTC TRA / DET, division F1) with traccuracy.
 
-    Parameters:
-        gt_masks, pred_masks (np.ndarray): T(Z)YX track-labelled masks of
-            the same crop.
-        gt_lineage, pred_lineage (pd.DataFrame): Lineages (see
-            :func:`bactothefuture.track.lineage_from_masks`).
-        work_dir: Folder for the temporary CTC files.
+    Both results are written as Cell Tracking Challenge folders in
+    `work_dir` and compared by `traccuracy`.
 
-    Returns:
-        dict: TRA, DET, LNK (1 = perfect), false positive / negative edges
+    Parameters
+    ----------
+    gt_masks : np.ndarray
+        T(Z)YX track-labelled ground-truth masks.
+    gt_lineage : pd.DataFrame
+        Ground-truth lineage (see `bttf.lineage_from_masks`).
+    pred_masks : np.ndarray
+        T(Z)YX track-labelled predicted masks of the same crop.
+    pred_lineage : pd.DataFrame
+        Predicted lineage.
+    work_dir : str or Path, optional
+        Folder for the temporary CTC files (default "ctc_eval").
+
+    Returns
+    -------
+    dict
+        `TRA`, `DET`, `LNK` (1 = perfect), false positive / negative edges
         and division precision / recall / F1.
+
+    Raises
+    ------
+    ImportError
+        If the optional `traccuracy` package is missing.
+
+    See Also
+    --------
+    division_scores : Division scores without `traccuracy`.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=3, shape=(32, 32), n=1)
+    >>> s = bttf.track_scores(labs, lin, labs, lin)  # doctest: +SKIP
     """
     require("traccuracy")
     from traccuracy import run_metrics
@@ -167,16 +330,57 @@ def track_scores(gt_masks, gt_lineage, pred_masks, pred_lineage,
 def division_scores(gt_lineage: pd.DataFrame, pred_lineage: pd.DataFrame,
                     gt_masks: np.ndarray, pred_masks: np.ndarray,
                     frame_tol: int = 1, iou_thr: float = 0.3) -> dict:
-    """Division detection scores without ``traccuracy``.
+    """Score division detection without `traccuracy`.
 
     A predicted division matches a true one if it happens within
-    ``frame_tol`` frames and the predicted mother overlaps the true mother
-    (IoU >= ``iou_thr``) on its last frame.
+    `frame_tol` frames and the predicted mother overlaps the true mother
+    (IoU >= `iou_thr`) on its last frame.
 
-    Returns:
-        dict: n_gt, n_pred, tp, precision, recall, f1.
+    Parameters
+    ----------
+    gt_lineage : pd.DataFrame
+        Ground-truth lineage with `label`, `t1`, `t2`, `parent`.
+    pred_lineage : pd.DataFrame
+        Predicted lineage.
+    gt_masks : np.ndarray
+        T(Z)YX ground-truth track-labelled masks.
+    pred_masks : np.ndarray
+        T(Z)YX predicted track-labelled masks.
+    frame_tol : int, optional
+        Largest frame difference between matched divisions (default 1).
+    iou_thr : float, optional
+        Minimum IoU of the two mothers (default 0.3).
+
+    Returns
+    -------
+    dict
+        `n_gt`, `n_pred`, `tp`, `precision`, `recall`, `f1`.
+
+    See Also
+    --------
+    track_scores : Full CTC metrics.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=2, shape=(32, 32), n=1)
+    >>> s = bttf.division_scores(lin, lin, labs, labs)
+    >>> s["n_gt"] == s["n_pred"] == s["tp"]
+    True
     """
     def divs(lin):
+        """Return (mother label, last frame) of every division of a lineage.
+
+        Parameters
+        ----------
+        lin : pd.DataFrame
+            Lineage with `label`, `t2`, `parent`.
+
+        Returns
+        -------
+        list of tuple of int
+            One (mother label, mother last frame) per mother with 2+ daughters.
+        """
         k = lin[lin.parent > 0].groupby("parent").size()
         return [(int(p), int(lin.set_index("label").at[p, "t2"]))
                 for p in k[k >= 2].index if p in set(lin.label)]

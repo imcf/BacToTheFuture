@@ -1,5 +1,7 @@
 """Linear-assignment (LAP) tracker: no GPU, no training, 2D and 3D.
 
+The tracker runs on the CPU in three steps:
+
 1. **Frame-to-frame linking**: cells of t and t+1 are matched one-to-one
    (Hungarian algorithm) by centroid distance, mask overlap, or both.
 2. **Divisions**: a cell of t+1 left unmatched next to a matched one is
@@ -8,10 +10,19 @@
    Following the Cell Tracking Challenge convention, the mother's track
    ends and both daughters start new tracks.
 3. **Gap closing**: a track that ends is joined to one that starts up to
-   ``max_gap`` frames later, close enough in space.
+   `max_gap` frames later, close enough in space.
 
-Register the frames first (:mod:`bactothefuture.registration`) when the
+Register the frames first (`bactothefuture.registration`) when the
 colony or stage drifts.
+
+Examples
+--------
+>>> import bactothefuture as bttf
+>>> imgs, masks, truth = bttf.synthetic_movie(n_t=4, shape=(64, 64),
+...                                           n=1, growth=0.4, seed=0)
+>>> lineage, tracked = bttf.track_lap(masks, max_step_um=4.0)
+>>> lineage.parent.tolist()
+[0, 1, 1]
 """
 
 from __future__ import annotations
@@ -28,7 +39,24 @@ _BIG = 1e9
 
 
 def _frame_props(m: np.ndarray, spacing: np.ndarray):
-    """Labels, centroids (um) and volumes (um^3 / um^2) of one frame."""
+    """Measure the cells of one frame.
+
+    Parameters
+    ----------
+    m : np.ndarray
+        (Z)YX labels of the frame.
+    spacing : np.ndarray
+        Voxel size per axis, in um.
+
+    Returns
+    -------
+    labs : np.ndarray
+        Label ids.
+    pos : np.ndarray
+        (N, ndim) centroids in um.
+    vol : np.ndarray
+        Volumes in um^3 (um^2 in 2D).
+    """
     labs = np.unique(m[m > 0])
     if labs.size == 0:
         return labs, np.zeros((0, m.ndim)), np.zeros(0)
@@ -38,7 +66,20 @@ def _frame_props(m: np.ndarray, spacing: np.ndarray):
 
 
 def _overlap(a: np.ndarray, b: np.ndarray, la, lb):
-    """Intersection voxel counts between labels of two frames."""
+    """Count the voxels shared by the labels of two frames.
+
+    Parameters
+    ----------
+    a, b : np.ndarray
+        Labels of frame t and t+1.
+    la, lb : np.ndarray
+        Sorted label ids of `a` and `b`.
+
+    Returns
+    -------
+    np.ndarray
+        (len(la), len(lb)) intersection voxel counts.
+    """
     both = (a > 0) & (b > 0)
     inter = np.zeros((len(la), len(lb)))
     if not both.any():
@@ -53,7 +94,43 @@ def _overlap(a: np.ndarray, b: np.ndarray, la, lb):
 
 def _link_cost(pa, pb, va, vb, inter, vox, cost, max_step_um,
                min_overlap, volume_weight):
-    """Cost matrix (t -> t+1); _BIG where linking is not allowed."""
+    """Return the t -> t+1 cost matrix, distances and overlaps.
+
+    Entries where linking is not allowed are set to `_BIG`.
+
+    Parameters
+    ----------
+    pa, pb : np.ndarray
+        Centroids (um) at t and t+1.
+    va, vb : np.ndarray
+        Volumes (um^3) at t and t+1.
+    inter : np.ndarray
+        Intersection voxel counts.
+    vox : float
+        Volume of one voxel, in um^3.
+    cost : str
+        `"distance"`, `"overlap"` or `"mixed"`.
+    max_step_um : float
+        Largest displacement, in um.
+    min_overlap : float
+        Minimum IoU for an overlap link.
+    volume_weight : float
+        Weight of the volume-change penalty.
+
+    Returns
+    -------
+    c : np.ndarray
+        Cost matrix.
+    d : np.ndarray
+        Centroid distances (um).
+    inter : np.ndarray
+        Intersection voxel counts, as given.
+
+    Raises
+    ------
+    ValueError
+        If `cost` is unknown.
+    """
     d = cdist(pa, pb)
     na, nb = va / vox, vb / vox  # voxel counts
     iou = inter / (na[:, None] + nb[None, :] - inter + 1e-9)
@@ -81,30 +158,77 @@ def track_lap(masks: np.ndarray, voxel_um=1.0, max_step_um: float = 3.0,
               gap_step_um: float | None = None):
     """Track per-frame masks by linear assignment.
 
-    Parameters:
-        masks (np.ndarray): T(Z)YX labels, unique per frame.
-        voxel_um (float | sequence): Voxel size (um).
-        max_step_um (float): Largest displacement between two frames.
-        cost (str): "distance" (centroids), "overlap" (1 - IoU of the
-            masks; best for dense, slow colonies after registration) or
-            "mixed".
-        min_overlap (float): Minimum IoU for an overlap link.
-        volume_weight (float): Penalise volume changes (|log ratio|).
-        divisions (bool): Detect divisions.
-        division_um (float | None): Max distance mother -> daughter
-            centroid (default ``max_step_um``).
-        division_vol_tol (float): Daughters' summed volume within this
-            fraction of the mother's.
-        max_gap (int): Missing frames that may be bridged (0 = off).
-        gap_step_um (float | None): Max displacement per frame when
-            closing gaps (default ``max_step_um``).
+    Cells of consecutive frames are matched one-to-one (Hungarian
+    algorithm), then divisions are detected and, optionally, gaps are
+    closed. Following the Cell Tracking Challenge convention, a mother's
+    track ends at a division and both daughters start new tracks. Runs on
+    the CPU; the input masks are not modified.
 
-    Returns:
-        tuple: (lineage DataFrame [label, t1, t2, parent], T(Z)YX int32
-        masks labelled by track id).
+    Parameters
+    ----------
+    masks : np.ndarray
+        T(Z)YX labels, unique per frame.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    max_step_um : float, optional
+        Largest displacement between two frames, in um (default 3.0).
+    cost : str, optional
+        `"distance"` (centroids), `"overlap"` (1 - IoU of the masks; best
+        for dense, slow colonies after registration) or `"mixed"`
+        (default `"distance"`).
+    min_overlap : float, optional
+        Minimum IoU for an overlap link (default 0.1).
+    volume_weight : float, optional
+        Weight of the penalty on volume changes, |log ratio| (default
+        0.0, no penalty).
+    divisions : bool, optional
+        Detect divisions (default True).
+    division_um : float or None, optional
+        Largest centroid distance mother to daughter, in um (default
+        None, which uses `max_step_um`).
+    division_vol_tol : float, optional
+        The daughters' summed volume must be within this fraction of the
+        mother's (default 0.5).
+    max_gap : int, optional
+        Missing frames that may be bridged; 0 turns gap closing off
+        (default 0).
+    gap_step_um : float or None, optional
+        Largest displacement per frame when closing gaps, in um (default
+        None, which uses `max_step_um`).
 
-    Works on:
-        2D + t and 3D + t, any cell shape.
+    Returns
+    -------
+    lineage : pd.DataFrame
+        Columns `label` (track id), `t1`, `t2` (first and last frame)
+        and `parent` (mother track id, 0 if none).
+    tracked : np.ndarray
+        T(Z)YX int32 masks labelled by track id.
+
+    Raises
+    ------
+    ValueError
+        If `cost` is not one of the three allowed values.
+
+    See Also
+    --------
+    clean_tracks : Remove implausible divisions and close gaps.
+    track : Entry point choosing among tracking methods.
+
+    Notes
+    -----
+    Works on 2D + t and 3D + t, any cell shape.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> imgs, masks, truth = bttf.synthetic_movie(
+    ...     n_t=4, shape=(64, 64), n=1, growth=0.4, seed=0)
+    >>> lineage, tracked = bttf.track_lap(masks, voxel_um=1.0,
+    ...                                   max_step_um=4.0)
+    >>> lineage[["label", "t1", "t2", "parent"]].values.tolist()
+    [[1, 0, 2, 0], [2, 3, 3, 1], [3, 3, 3, 1]]
+    >>> print(tracked.shape, tracked.dtype)
+    (4, 64, 64) int32
     """
     masks = np.asarray(masks)
     nd = masks.ndim - 1
@@ -184,7 +308,39 @@ def track_lap(masks: np.ndarray, voxel_um=1.0, max_step_um: float = 3.0,
 
 def _divisions(t, la, lb, va, vb, d, inter, match, nxt, mother,
                division_um, tol) -> int:
-    """Find divisions t -> t+1; updates ``match`` / ``mother`` in place."""
+    """Find divisions t -> t+1 and return their number.
+
+    Updates `match` (the mother's plain link is removed) and `mother`
+    (daughter node -> mother node) in place.
+
+    Parameters
+    ----------
+    t : int
+        Frame of the mothers.
+    la, lb : np.ndarray
+        Label ids at t and t+1.
+    va, vb : np.ndarray
+        Volumes (um^3) at t and t+1.
+    d : np.ndarray
+        Centroid distances (um).
+    inter : np.ndarray
+        Intersection voxel counts.
+    match : dict
+        Row to column links from the assignment; modified in place.
+    nxt : dict
+        Plain links `(t, label)` to `(t+1, label)`.
+    mother : dict
+        Daughter node to mother node; modified in place.
+    division_um : float
+        Largest centroid distance mother to daughter, in um.
+    tol : float
+        Relative volume mismatch allowed.
+
+    Returns
+    -------
+    int
+        Number of divisions found.
+    """
     matched_b = set(match.values())
     free_b = [j for j in range(len(lb)) if j not in matched_b]
     near = (d <= division_um) | (inter > 0)
@@ -225,7 +381,32 @@ def _divisions(t, la, lb, va, vb, d, inter, match, nxt, mother,
 
 
 def _close_gaps(props, seg_of, nxt, mother, uf, max_gap, step_um) -> int:
-    """Join track ends to track starts up to ``max_gap`` frames later."""
+    """Join track ends to starts up to `max_gap` frames later.
+
+    Merges the matched segments in the union-find `uf`.
+
+    Parameters
+    ----------
+    props : list
+        Per-frame `(labels, centroids, volumes)`.
+    seg_of : dict
+        Node `(t, label)` to the first node of its segment.
+    nxt : dict
+        Plain links `(t, label)` to `(t+1, label)`.
+    mother : dict
+        Daughter node to mother node.
+    uf : UnionFind
+        Segment groups; modified in place.
+    max_gap : int
+        Missing frames that may be bridged.
+    step_um : float
+        Largest displacement per frame, in um.
+
+    Returns
+    -------
+    int
+        Number of gaps closed.
+    """
     pos = {}
     for t, (labs, p, _) in enumerate(props):
         for lab, q in zip(labs.tolist(), p):

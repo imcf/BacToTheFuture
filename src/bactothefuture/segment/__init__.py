@@ -1,23 +1,36 @@
 """Segmentation: one interface over classical and deep-learning methods.
 
+Every method is reached through `get_segmenter`, which returns a function
+`fn(image) -> labels`, or through `segment` (one image) and
+`segment_stack` (a T(Z)YX movie). Deep-learning models are loaded once,
+when the segmenter is built, and then reused for every frame.
+
+The available methods are listed in `METHODS`:
+
+| name | good for | needs |
+| --- | --- | --- |
+| `threshold` | sparse, separated cells | core |
+| `watershed` | touching cells of any shape, 2D / 3D | core |
+| `spots` | packed cocci | core |
+| `omnipose` | rods, filaments, phase / fluorescence | `[omnipose]` |
+| `cellpose` | general cells, Cellpose-SAM | `[cellpose]` |
+| `stardist` | star-convex cells (cocci, short rods) | `[stardist]` |
+| `bcm3d` | dense 3D biofilms (100 nm isotropic voxels) | `[bcm3d]` |
+| `delta` | 2D phase contrast: agar pads, mother machine | `[delta]` |
+
+Examples
+--------
+>>> import numpy as np
+>>> import bactothefuture as bttf
+>>> from bactothefuture.segment import get_segmenter, segment_stack
+>>> image, _ = bttf.synthetic_cells((64, 64), n=6, seed=0)
 >>> seg = get_segmenter("watershed", voxel_um=0.1, seed_h_um=0.15)
 >>> labels = seg(image)                     # one frame
->>> masks = segment_stack(images, seg)      # T(Z)YX
-
-Methods (``METHODS``):
-
-=============  ===========================================  ===========
-name           good for                                     needs
-=============  ===========================================  ===========
-threshold      sparse, separated cells                      core
-watershed      touching cells of any shape, 2D / 3D         core
-spots          packed cocci                                 core
-omnipose       rods, filaments, phase / fluorescence        [omnipose]
-cellpose       general cells, Cellpose-SAM                  [cellpose]
-stardist       star-convex cells (cocci, short rods)        [stardist]
-bcm3d          dense 3D biofilms (100 nm isotropic voxels)  [bcm3d]
-delta          2D phase contrast: agar pads, mother machine [delta]
-=============  ===========================================  ===========
+>>> print(labels.shape, labels.dtype)
+(64, 64) int32
+>>> masks = segment_stack(np.stack([image, image]), seg)    # T(Z)YX
+>>> print(masks.shape)
+(2, 64, 64)
 """
 
 from __future__ import annotations
@@ -44,16 +57,46 @@ _LOAD_KW = {
 
 
 def get_segmenter(method: str = "watershed", **params) -> Callable:
-    """A ``fn(image) -> labels`` for ``method``; models load only once.
+    """Build a `fn(image) -> labels` function for one method.
 
-    Parameters:
-        method (str): One of :data:`METHODS`.
-        **params: Model loading options (see ``load_*``) and segmentation
-            options (see ``segment_*``), mixed: they are routed
-            automatically.
+    Deep-learning models are loaded once here and reused by every call of
+    the returned function, so build the segmenter once and apply it to
+    all the frames.
 
-    Returns:
-        Callable: Takes a (Z)YX image, returns int32 labels.
+    Parameters
+    ----------
+    method : str, optional
+        One of `METHODS` (default "watershed").
+    **params
+        Model loading options (see the `load_*` functions of the backend)
+        and segmentation options (see the `segment_*` functions), mixed:
+        they are routed automatically. For "delta", `voxel_um` is
+        dropped because DeLTA works in pixels.
+
+    Returns
+    -------
+    callable
+        Takes a (Z)YX image and returns int32 labels.
+
+    Raises
+    ------
+    ValueError
+        If `method` is not in `METHODS`.
+
+    See Also
+    --------
+    segment : Segment one image (loads the model every call).
+    segment_stack : Segment every frame of a movie.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment import get_segmenter
+    >>> image, _ = bttf.synthetic_cells((64, 64), n=6, seed=0)
+    >>> seg = get_segmenter("threshold")
+    >>> print(seg(image).shape)
+    (64, 64)
+    >>> seg = get_segmenter("omnipose", gpu=False)  # doctest: +SKIP
     """
     if method not in METHODS:
         raise ValueError(f"unknown method {method!r}; choose from {METHODS}")
@@ -98,7 +141,35 @@ def segment(img: np.ndarray, method: str = "watershed",
             **params) -> np.ndarray:
     """Segment one (Z)YX image (loads the model every call).
 
-    For time series use :func:`get_segmenter` + :func:`segment_stack`.
+    Convenience wrapper around `get_segmenter`. For time series use
+    `get_segmenter` and `segment_stack`, so that the model is loaded only
+    once.
+
+    Parameters
+    ----------
+    img : np.ndarray
+        (Z)YX image.
+    method : str, optional
+        One of `METHODS` (default "watershed").
+    **params
+        Passed to `get_segmenter`.
+
+    Returns
+    -------
+    np.ndarray
+        Labels (int32), same shape as `img`.
+
+    See Also
+    --------
+    get_segmenter : Build a reusable segmenter.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment import segment
+    >>> image, _ = bttf.synthetic_cells((64, 64), n=6, seed=0)
+    >>> print(segment(image, "threshold").shape)
+    (64, 64)
     """
     return get_segmenter(method, **params)(img)
 
@@ -108,15 +179,41 @@ def segment_stack(imgs, segmenter: Callable | str = "watershed",
                   **params) -> np.ndarray:
     """Segment every frame of a T(Z)YX stack.
 
-    Parameters:
-        imgs: T(Z)YX images (numpy, dask, or a list of frames).
-        segmenter (Callable | str): From :func:`get_segmenter`, or a method
-            name (then ``params`` configure it).
-        postprocess (Callable | None): ``fn(labels) -> labels`` per frame,
-            e.g. ``lambda m: filter_by_size(m, 500)``.
+    Frames are read and segmented one at a time, so dask arrays are not
+    loaded whole. Labels are unique within a frame; they are not tracked
+    across frames.
 
-    Returns:
-        np.ndarray: T(Z)YX int32 labels (unique per frame, not tracked).
+    Parameters
+    ----------
+    imgs : array-like
+        T(Z)YX images (numpy, dask, or a list of frames).
+    segmenter : callable or str, optional
+        Function from `get_segmenter`, or a method name (then `params`
+        configure it; default "watershed").
+    postprocess : callable or None, optional
+        `fn(labels) -> labels` applied to every frame, e.g.
+        `lambda m: filter_by_size(m, 500)` (default None).
+    **params
+        Passed to `get_segmenter` when `segmenter` is a method name.
+
+    Returns
+    -------
+    np.ndarray
+        T(Z)YX int32 labels (unique per frame, not tracked).
+
+    See Also
+    --------
+    get_segmenter : Build the segmenter.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment import segment_stack
+    >>> image, _ = bttf.synthetic_cells((64, 64), n=6, seed=0)
+    >>> movie = np.stack([image, image])
+    >>> print(segment_stack(movie, "threshold").shape)
+    (2, 64, 64)
     """
     seg = get_segmenter(segmenter, **params) if isinstance(
         segmenter, str) else segmenter

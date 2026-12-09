@@ -1,13 +1,23 @@
 """BCM3D 2.0: 3D CARE network + seeded watershed for dense biofilms.
 
 Trained models (E. coli, S. oneidensis, 100 nm isotropic voxels) come from
-https://osf.io/m4637; get them with :func:`download_bcm3d` or
-``bttf download-bcm3d models``.
+https://osf.io/m4637; get them with `download_bcm3d` or
+`bttf download-bcm3d models`.
 
 The network is run either by a PyTorch port (GPU, also on Windows) or by
 the original CSBDeep / TensorFlow model. Post-processing is copied
 (condensed) from https://github.com/GahlmannLab/BCM3D-2.0
-src/{segmentation,PostProcess}.py, MIT licence, (c) GahlmannLab.
+`src/{segmentation,PostProcess}.py`, MIT licence, (c) GahlmannLab.
+
+Contents:
+
+- `download_bcm3d`: fetch the trained models from OSF.
+- `load_bcm3d`: load a network (PyTorch or CSBDeep).
+- `bcm3d_predict`: run the network, giving distance and boundary maps.
+- `bcm3d_postprocess`: thresholding and seeded watershed to labels.
+- `bcm3d_maps`: foreground and contour maps for Ultrack.
+- `segment_bcm3d`: prediction and post-processing in one call.
+- `area_and_hull`: fast volume and convex-hull volume per label.
 """
 
 from __future__ import annotations
@@ -38,12 +48,29 @@ _BCM3D_CONVS = [  # (keras layer name, in, out) of the CSBDeep 3D U-Net
 def download_bcm3d(model_dir="models", names=None) -> Path:
     """Download BCM3D 2.0 trained models from OSF.
 
-    Parameters:
-        model_dir (str | Path): Destination (``<model_dir>/<name>/``).
-        names (list | None): Subset of :data:`BCM3D_MODELS`; None = all.
+    Files already present are not downloaded again.
 
-    Returns:
-        Path: ``model_dir``.
+    Parameters
+    ----------
+    model_dir : str or Path, optional
+        Destination; each model goes to `<model_dir>/<name>/`
+        (default "models").
+    names : list of str or None, optional
+        Subset of the keys of `BCM3D_MODELS`; None = all (default None).
+
+    Returns
+    -------
+    Path
+        `model_dir`.
+
+    See Also
+    --------
+    load_bcm3d : Load a downloaded model.
+
+    Examples
+    --------
+    >>> from bactothefuture.segment.bcm3d import download_bcm3d
+    >>> download_bcm3d("models", ["bcm3d_ecoli"])  # doctest: +SKIP
     """
     import urllib.request
 
@@ -60,10 +87,20 @@ def download_bcm3d(model_dir="models", names=None) -> Path:
 
 
 def _bcm3d_torch(weights: str):
-    """PyTorch copy of the BCM3D CARE net (residual 3D U-Net, depth 2).
+    """Build the PyTorch copy of the BCM3D CARE net (residual 3D U-Net).
 
     TensorFlow has no GPU support on native Windows; torch does. Weights
-    are read from the Keras ``.h5`` file, so outputs match CSBDeep.
+    are read from the Keras `.h5` file, so outputs match CSBDeep.
+
+    Parameters
+    ----------
+    weights : str
+        Path to `weights_best.h5`.
+
+    Returns
+    -------
+    torch.nn.Module
+        The network in eval mode, on the CPU.
     """
     h5py = require("h5py")
     torch = require("torch")
@@ -71,16 +108,45 @@ def _bcm3d_torch(weights: str):
     from torch.nn import functional as F
 
     class Net(nn.Module):
+        """Residual 3D U-Net (depth 2) of the BCM3D CARE model."""
+
         def __init__(self):
+            """Create the convolution layers."""
             super().__init__()
             self.c = nn.ModuleDict({n: nn.Conv3d(i, o, 3, padding=1)
                                     for n, i, o in _BCM3D_CONVS})
             self.last = nn.Conv3d(32, 2, 1)
 
         def forward(self, x):
+            """Predict the (distance, boundary) maps.
+
+            Parameters
+            ----------
+            x : torch.Tensor
+                Input of shape (N, 2, Z, Y, X).
+
+            Returns
+            -------
+            torch.Tensor
+                Residual output of shape (N, 2, Z, Y, X).
+            """
             c = self.c
 
             def two(h, a, b):
+                """Apply conv `a` then conv `b`, each with ReLU, to `h`.
+
+                Parameters
+                ----------
+                h : torch.Tensor
+                    Input feature map.
+                a, b : str
+                    Names of the two convolutions.
+
+                Returns
+                -------
+                torch.Tensor
+                    Output feature map.
+                """
                 return F.relu(c[b](F.relu(c[a](h))))
 
             s0 = two(x, "down_level_0_no_0", "down_level_0_no_1")
@@ -108,16 +174,33 @@ def load_bcm3d(model_dir="models", name: str = "bcm3d_ecoli",
                device: str | None = None, download: bool = False):
     """Load a BCM3D 2.0 network.
 
-    Parameters:
-        model_dir (str | Path): Folder holding ``<name>/weights_best.h5``.
-        name (str): Model folder name.
-        device (str | None): "cuda" or "cpu" for the PyTorch copy, "tf"
-            for the original CSBDeep/TensorFlow model (CPU only). None =
-            "cuda" if available, else "cpu" (PyTorch) or "tf".
-        download (bool): Fetch the model from OSF if missing.
+    Parameters
+    ----------
+    model_dir : str or Path, optional
+        Folder holding `<name>/weights_best.h5` (default "models").
+    name : str, optional
+        Model folder name (default "bcm3d_ecoli").
+    device : str or None, optional
+        "cuda" or "cpu" for the PyTorch copy, "tf" for the original
+        CSBDeep / TensorFlow model (CPU only). None = "cuda" if
+        available, else "cpu" (PyTorch) or "tf" when torch is missing
+        (default None).
+    download : bool, optional
+        Fetch the model from OSF if missing (default False).
 
-    Returns:
-        torch.nn.Module or csbdeep CARE model, for :func:`bcm3d_predict`.
+    Returns
+    -------
+    torch.nn.Module or csbdeep.models.CARE
+        The network, to pass to `bcm3d_predict`.
+
+    See Also
+    --------
+    download_bcm3d : Fetch the trained models.
+
+    Examples
+    --------
+    >>> from bactothefuture.segment.bcm3d import load_bcm3d
+    >>> model = load_bcm3d("models", download=True)  # doctest: +SKIP
     """
     weights = Path(model_dir) / name / "weights_best.h5"
     if not weights.exists() and download:
@@ -137,23 +220,45 @@ def load_bcm3d(model_dir="models", name: str = "bcm3d_ecoli",
 
 def bcm3d_predict(model, vol: np.ndarray, n_tiles=(1, 1, 2, 2),
                   tile: int = 128, margin: int = 32) -> np.ndarray:
-    """Run the CNN; returns ZCYX with C = (distance map, boundary map).
+    """Run the CNN and return the distance and boundary maps.
 
-    Same pre/post steps as CSBDeep ``CARE.predict``: 2-99.8 percentile
+    Same pre/post steps as CSBDeep `CARE.predict`: 2-99.8 percentile
     normalisation, reflect padding to a multiple of 4, de-normalisation.
+    The PyTorch model is run on YX tiles to bound GPU memory.
 
-    Parameters:
-        model: Output of :func:`load_bcm3d`.
-        vol (np.ndarray): Isotropic ZYX volume (100 nm voxels for the
-            published models).
-        n_tiles (tuple): ZCYX tiles, TensorFlow model only.
-        tile (int): YX tile size, PyTorch model only. Multiple of 4.
-            GPU memory is ~1.6 GiB per 50 z slices at 128.
-        margin (int): Overlap per side, > receptive-field radius (~23).
-            Multiple of 4.
+    Parameters
+    ----------
+    model : torch.nn.Module or csbdeep.models.CARE
+        Output of `load_bcm3d`.
+    vol : np.ndarray
+        Isotropic ZYX volume (100 nm voxels for the published models).
+    n_tiles : tuple of int, optional
+        Number of ZCYX tiles, TensorFlow model only (default
+        (1, 1, 2, 2)).
+    tile : int, optional
+        YX tile size in voxels, PyTorch model only; multiple of 4. GPU
+        memory is about 1.6 GiB per 50 z slices at 128 (default 128).
+    margin : int, optional
+        Overlap per side, in voxels; larger than the receptive-field
+        radius (about 23) and a multiple of 4 (default 32).
 
-    Returns:
-        np.ndarray: ZCYX float32 prediction.
+    Returns
+    -------
+    np.ndarray
+        ZCYX float32 prediction, with C = (distance map, boundary map).
+
+    See Also
+    --------
+    bcm3d_postprocess : Turn the prediction into labels.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.segment.bcm3d import (
+    ...     load_bcm3d, bcm3d_predict)
+    >>> vol = np.random.default_rng(0).random((32, 64, 64))
+    >>> model = load_bcm3d("models")  # doctest: +SKIP
+    >>> pred = bcm3d_predict(model, vol)  # doctest: +SKIP
     """
     if not hasattr(model, "parameters"):  # CSBDeep / TensorFlow
         x = np.stack((vol, vol), axis=1)  # 2 identical input channels
@@ -193,16 +298,60 @@ def bcm3d_predict(model, vol: np.ndarray, n_tiles=(1, 1, 2, 2),
 
 
 def _upper_fence(data):
+    """Return the Tukey upper fence (Q3 + 1.5 IQR) of `data`.
+
+    Parameters
+    ----------
+    data : np.ndarray
+        Values.
+
+    Returns
+    -------
+    float
+        Q3 + 1.5 * (Q3 - Q1).
+    """
     q1, q3 = np.percentile(data, [25, 75])
     return q3 + 1.5 * (q3 - q1)
 
 
 def _norm(img, lo=3, hi=99.5):
+    """Rescale `img` to [0, 1] between its `lo` and `hi` percentiles.
+
+    Parameters
+    ----------
+    img : np.ndarray
+        Image.
+    lo, hi : float
+        Percentiles mapped to 0 and 1 (default 3 and 99.5).
+
+    Returns
+    -------
+    np.ndarray
+        Clipped, rescaled image.
+    """
     a, b = np.percentile(img, [lo, hi])
     return np.clip((img - a) / (b - a), 0, 1)
 
 
 def _seeded_watershed(binary, represent, t, min_seed):
+    """Watershed of `binary` seeded by the parts of `represent` > `t`.
+
+    Parameters
+    ----------
+    binary : np.ndarray
+        Boolean mask to split.
+    represent : np.ndarray
+        Landscape whose high parts are the seeds.
+    t : float
+        Seed threshold on `represent`.
+    min_seed : int
+        Smallest seed and smallest result object, in voxels.
+
+    Returns
+    -------
+    np.ndarray
+        Label image.
+    """
     from skimage import measure, morphology
     from skimage.segmentation import watershed
 
@@ -214,18 +363,36 @@ def _seeded_watershed(binary, represent, t, min_seed):
 
 
 def area_and_hull(labels: np.ndarray) -> dict:
-    """Voxel count and convex-hull volume (voxels) of every label.
+    """Measure the voxel count and convex-hull volume of every label.
 
-    Same role as regionprops ``area`` / ``area_convex`` but much faster:
+    Same role as regionprops `area` / `area_convex` but much faster:
     skimage rasterises each 3D hull, here qhull returns its volume
     directly. The hull of the surface voxel centres is grown by half a
-    voxel (volume + area / 2), so it is close to ``area_convex``.
+    voxel (volume + area / 2), so it is close to `area_convex`. Flat or
+    tiny objects fall back to their voxel count.
 
-    Parameters:
-        labels (np.ndarray): (Z)YX label image.
+    Parameters
+    ----------
+    labels : np.ndarray
+        (Z)YX label image.
 
-    Returns:
-        dict: ``label``, ``area``, ``area_convex`` arrays (labels > 0).
+    Returns
+    -------
+    dict of str to np.ndarray
+        Arrays `label`, `area` (voxels) and `area_convex` (voxels), one
+        entry per label present (labels > 0).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.segment.bcm3d import area_and_hull
+    >>> lab = np.zeros((10, 10, 10), int)
+    >>> lab[2:7, 2:7, 2:7] = 1
+    >>> p = area_and_hull(lab)
+    >>> print(p["label"].tolist(), p["area"].tolist())
+    [1] [125.0]
+    >>> print(bool(p["area_convex"][0] >= p["area"][0]))
+    True
     """
     from scipy.spatial import ConvexHull, QhullError
 
@@ -250,6 +417,28 @@ def area_and_hull(labels: np.ndarray) -> dict:
 
 
 def _cell_filter(labels, represent, v_max, upper_sol):
+    """Split off oversized or non-convex labels.
+
+    Parameters
+    ----------
+    labels : np.ndarray
+        Label image.
+    represent : np.ndarray
+        Landscape to restrict to the selected objects.
+    v_max : float
+        Objects larger than this (voxels) are selected.
+    upper_sol : float
+        Objects whose hull / volume ratio exceeds this are selected.
+
+    Returns
+    -------
+    to_split : np.ndarray
+        Integer mask of the selected objects.
+    represent : np.ndarray
+        `represent` restricted to the mask.
+    labels : np.ndarray
+        Labels with the selected objects removed.
+    """
     p = area_and_hull(labels)
     bad = p["label"][(p["area"] > v_max)
                      | (p["area_convex"] / p["area"] > upper_sol)]
@@ -260,6 +449,24 @@ def _cell_filter(labels, represent, v_max, upper_sol):
 
 
 def _combine(remain, processed, max_label, v_min):
+    """Merge kept and re-segmented labels, dropping objects below `v_min`.
+
+    Parameters
+    ----------
+    remain : np.ndarray
+        Labels kept as they are.
+    processed : np.ndarray
+        Re-segmented labels, shifted by `max_label` to stay distinct.
+    max_label : int
+        Largest label of `remain`.
+    v_min : float
+        Smallest object kept, in voxels.
+
+    Returns
+    -------
+    np.ndarray
+        Relabelled union.
+    """
     from skimage import measure, morphology
 
     processed = np.where(processed > 0, processed + max_label, 0)
@@ -269,19 +476,33 @@ def _combine(remain, processed, max_label, v_min):
 
 def bcm3d_postprocess(pred: np.ndarray, min_size: int = 27,
                       min_seed: int = 12, dilation: int = 2) -> np.ndarray:
-    """BCM3D 2.0 thresholding + two rounds of seeded watershed.
+    """Turn a BCM3D prediction into labels (thresholds + seeded watershed).
 
-    Defaults are the authors' values for 100 nm voxels; scale ``min_size``
-    and ``min_seed`` with (0.1 / voxel_um) ** 3 for other voxel sizes.
+    Thresholds the distance map, then runs two rounds of seeded watershed
+    on objects that are too large or not convex enough. Defaults are the
+    authors' values for 100 nm voxels; scale `min_size` and `min_seed`
+    with (0.1 / voxel_um) ** 3 for other voxel sizes.
 
-    Parameters:
-        pred (np.ndarray): ZCYX CNN output from :func:`bcm3d_predict`.
-        min_size (int): Smallest object (voxels).
-        min_seed (int): Smallest watershed seed (voxels).
-        dilation (int): Final dilation radius (voxels).
+    Parameters
+    ----------
+    pred : np.ndarray
+        ZCYX CNN output from `bcm3d_predict`.
+    min_size : int, optional
+        Smallest object kept, in voxels (default 27).
+    min_seed : int, optional
+        Smallest watershed seed, in voxels (default 12).
+    dilation : int, optional
+        Final dilation radius, in voxels (default 2).
 
-    Returns:
-        np.ndarray: Label volume (int32).
+    Returns
+    -------
+    np.ndarray
+        Label volume (int32), 0 = background.
+
+    See Also
+    --------
+    bcm3d_predict : Produce `pred`.
+    segment_bcm3d : Both steps with voxel-size scaling.
     """
     from skimage import filters, measure, morphology
 
@@ -321,14 +542,25 @@ def bcm3d_postprocess(pred: np.ndarray, min_size: int = 27,
 
 
 def bcm3d_maps(pred: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Foreground and contour maps (for Ultrack) from a BCM3D prediction.
+    """Compute foreground and contour maps (for Ultrack) from a prediction.
 
-    Parameters:
-        pred (np.ndarray): ZCYX output of :func:`bcm3d_predict`.
+    Parameters
+    ----------
+    pred : np.ndarray
+        ZCYX output of `bcm3d_predict`.
 
-    Returns:
-        tuple: (foreground in {0, 1}, contours in [0, 1]); contours are high
-        between cells (inverted distance map + boundary map).
+    Returns
+    -------
+    foreground : np.ndarray
+        ZYX float32 map in {0, 1}, from an Otsu threshold of the distance
+        map.
+    contours : np.ndarray
+        ZYX float32 map in [0, 1], high between cells (inverted distance
+        map averaged with the boundary map).
+
+    See Also
+    --------
+    bcm3d_predict : Produce `pred`.
     """
     from skimage import filters
 
@@ -340,20 +572,43 @@ def bcm3d_maps(pred: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def segment_bcm3d(model, vol: np.ndarray, voxel_um: float = 0.1,
                   return_maps: bool = False, **predict_kw):
-    """Prediction + post-processing in one call.
+    """Segment a 3D volume with BCM3D: prediction and post-processing.
 
-    ``min_size`` / ``min_seed`` are scaled from the 100 nm defaults to
-    ``voxel_um``.
+    `min_size` / `min_seed` of `bcm3d_postprocess` are scaled from the
+    100 nm defaults to `voxel_um`.
 
-    Parameters:
-        model: From :func:`load_bcm3d`.
-        vol (np.ndarray): Isotropic ZYX volume.
-        voxel_um (float): Its voxel side (um).
-        return_maps (bool): Also return the Ultrack maps.
-        **predict_kw: Passed to :func:`bcm3d_predict`.
+    Parameters
+    ----------
+    model : torch.nn.Module or csbdeep.models.CARE
+        Model from `load_bcm3d`.
+    vol : np.ndarray
+        Isotropic ZYX volume.
+    voxel_um : float, optional
+        Voxel side in um (default 0.1).
+    return_maps : bool, optional
+        Also return the Ultrack maps of `bcm3d_maps` (default False).
+    **predict_kw
+        Passed to `bcm3d_predict`.
 
-    Returns:
-        np.ndarray | tuple: Labels, or (labels, foreground, contours).
+    Returns
+    -------
+    np.ndarray or tuple of np.ndarray
+        Labels (int32), or (labels, foreground, contours) when
+        `return_maps` is True.
+
+    See Also
+    --------
+    bcm3d_predict : The network step.
+    bcm3d_postprocess : The watershed step.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment.bcm3d import (
+    ...     load_bcm3d, segment_bcm3d)
+    >>> vol, _ = bttf.synthetic_cells((48, 96, 96), n=20, kind="coccus")
+    >>> model = load_bcm3d("models")  # doctest: +SKIP
+    >>> labels = segment_bcm3d(model, vol, voxel_um=0.1)  # doctest: +SKIP
     """
     pred = bcm3d_predict(model, vol, **predict_kw)
     k = (0.1 / voxel_um) ** 3

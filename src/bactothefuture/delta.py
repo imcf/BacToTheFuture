@@ -5,10 +5,17 @@ contrast** images with a U-Net and tracks cells with a second U-Net, for
 agar pads ("2D" preset) and mother machines ("mothermachine" preset: one
 region per growth channel, rotation and drift corrected).
 
-Install with ``pip install 'bactothefuture[delta]'`` (DeLTA 3 needs
+Install with `pip install 'bactothefuture[delta]'` (DeLTA 3 needs
 Python >= 3.12 and a Keras backend; the extra installs the PyTorch CPU
-one, use ``delta-microscopy[torch-gpu]`` for CUDA). Pretrained models
-are downloaded on first use (cache: ``DELTA_ASSETS_CACHE``).
+one, use `delta-microscopy[torch-gpu]` for CUDA). Pretrained models
+are downloaded on first use (cache: `DELTA_ASSETS_CACHE`).
+
+Contents:
+
+- `delta_config`: build a DeLTA configuration from a preset.
+- `load_delta`: load the configuration and segmentation model once.
+- `segment_delta`: segment one phase-contrast frame.
+- `track_delta`: segment and track a whole movie.
 
 Cite: Andreani et al. (2026) DeLTA 3.0, JOSS; O'Connor et al. (2022)
 PLoS Comput Biol 18(1): e1009797; Lugagne et al. (2020) PLoS Comput Biol
@@ -26,16 +33,35 @@ PRESETS = ("2D", "mothermachine")
 
 
 def delta_config(presets: str = "2D", **overrides):
-    """DeLTA configuration with optional overrides.
+    """Build a DeLTA configuration with optional overrides.
 
-    Parameters:
-        presets (str): "2D" (agar pads) or "mothermachine".
-        **overrides: Config attributes (``correct_drift=False``) or model
-            settings as ``"<model>.<attr>"`` keys, e.g.
-            ``{"seg.min_area": 50, "seg.model_path": "my_seg.keras"}``.
+    Parameters
+    ----------
+    presets : str, optional
+        "2D" (agar pads) or "mothermachine" (default "2D").
+    **overrides
+        Config attributes (`correct_drift=False`) or model settings as
+        `"<model>.<attr>"` keys, e.g.
+        `{"seg.min_area": 50, "seg.model_path": "my_seg.keras"}`.
 
-    Returns:
-        delta.config.Config
+    Returns
+    -------
+    delta.config.Config
+        The configuration.
+
+    Raises
+    ------
+    ValueError
+        If `presets` is not in `PRESETS`.
+
+    See Also
+    --------
+    load_delta : Load the configuration and model.
+
+    Examples
+    --------
+    >>> from bactothefuture.delta import delta_config
+    >>> cfg = delta_config("2D", correct_drift=False)  # doctest: +SKIP
     """
     cfg_mod = require("delta.config")
     if presets not in PRESETS:
@@ -51,7 +77,23 @@ def delta_config(presets: str = "2D", **overrides):
 
 
 def _as_xarray(frames: np.ndarray):
-    """T(C)YX numpy -> DataArray (frame, channel, y, x), float32."""
+    """Convert YX, TYX or TCYX frames to a float32 xarray DataArray.
+
+    Parameters
+    ----------
+    frames : np.ndarray
+        2D (YX), 3D (TYX) or 4D (TCYX) array.
+
+    Returns
+    -------
+    xarray.DataArray
+        Dims (frame, channel, y, x).
+
+    Raises
+    ------
+    ValueError
+        If the array is not 2D to 4D.
+    """
     xr = require("xarray")
     a = np.asarray(frames, np.float32)
     if a.ndim == 2:      # one YX frame
@@ -67,7 +109,20 @@ def _as_xarray(frames: np.ndarray):
 
 
 def _position(frames: np.ndarray, config):
-    """Pre-processed DeLTA Position for in-memory frames."""
+    """Build a pre-processed DeLTA Position for in-memory frames.
+
+    Parameters
+    ----------
+    frames : np.ndarray
+        T(C)YX frames.
+    config : delta.config.Config
+        DeLTA configuration.
+
+    Returns
+    -------
+    tuple
+        The `Position` and the `range` of frame indices.
+    """
     pipeline = require("delta.pipeline")
     da = _as_xarray(frames)
     pos = pipeline.Position(position_nb=0, config=config)
@@ -76,7 +131,26 @@ def _position(frames: np.ndarray, config):
 
 
 def _assemble(pos, frame: int, per_roi, offsets) -> np.ndarray:
-    """Full-frame image from per-ROI arrays, corrections undone."""
+    """Assemble a full-frame int32 image from per-ROI label arrays.
+
+    Rotation and drift corrections applied by DeLTA are undone.
+
+    Parameters
+    ----------
+    pos : delta.pipeline.Position
+        Processed position.
+    frame : int
+        Frame index.
+    per_roi : callable
+        `fn(roi, frame)` returning the labels of one ROI.
+    offsets : sequence of int
+        Label offset added to every ROI, so ids stay unique.
+
+    Returns
+    -------
+    np.ndarray
+        Label image (int32) with the shape of the position.
+    """
     from delta import imgops
 
     full = np.zeros(pos.shape, np.int32)
@@ -103,10 +177,36 @@ def _assemble(pos, frame: int, per_roi, offsets) -> np.ndarray:
 
 
 def load_delta(presets: str = "2D", config=None, **overrides):
-    """Config + segmentation model, loaded once (for :func:`segment_delta`).
+    """Load the DeLTA configuration and segmentation model once.
 
-    Returns:
-        tuple: (config, keras segmentation model).
+    Load once and pass the result to `segment_delta` to avoid reloading the
+    model for every frame.
+
+    Parameters
+    ----------
+    presets : str, optional
+        "2D" or "mothermachine"; used when `config` is None
+        (default "2D").
+    config : delta.config.Config or None, optional
+        Ready-made configuration (default None, built from `presets`).
+    **overrides
+        Passed to `delta_config` when `config` is None.
+
+    Returns
+    -------
+    config : delta.config.Config
+        The configuration.
+    model : keras.Model
+        The segmentation model.
+
+    See Also
+    --------
+    segment_delta : Use the loaded model.
+
+    Examples
+    --------
+    >>> from bactothefuture.delta import load_delta
+    >>> cfg, model = load_delta("2D")  # doctest: +SKIP
     """
     cfg = config or delta_config(presets, **overrides)
     return cfg, cfg.models["seg"].model()
@@ -120,17 +220,38 @@ def segment_delta(img: np.ndarray, config=None, model=None,
     little, else runs on windows at native resolution, and returns a
     binary mask; connected cells are then labelled.
 
-    Parameters:
-        img (np.ndarray): YX (or CYX, channel 0 = phase contrast) image.
-        config: From :func:`delta_config` (default: ``presets``).
-        model: Keras model from :func:`load_delta` (avoids reloading).
-        presets (str): Used when ``config`` is None.
+    Parameters
+    ----------
+    img : np.ndarray
+        YX image, or CYX with channel 0 = phase contrast.
+    config : delta.config.Config or None, optional
+        From `delta_config` (default None, built from `presets`).
+    model : keras.Model or None, optional
+        Segmentation model from `load_delta`, to avoid reloading it
+        (default None).
+    presets : str, optional
+        Used when `config` is None (default "2D").
 
-    Returns:
-        np.ndarray: Labels (int32).
+    Returns
+    -------
+    np.ndarray
+        Labels (int32), 0 = background; touching cells are not split.
 
-    Works on:
-        2D only.
+    See Also
+    --------
+    track_delta : Segment and track a whole movie.
+
+    Notes
+    -----
+    Works on 2D images only.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.delta import load_delta, segment_delta
+    >>> frame, _ = bttf.synthetic_cells((256, 256), n=10)
+    >>> cfg, model = load_delta("2D")  # doctest: +SKIP
+    >>> labels = segment_delta(frame, cfg, model)  # doctest: +SKIP
     """
     from skimage.measure import label
 
@@ -153,18 +274,42 @@ def track_delta(imgs: np.ndarray, config=None, presets: str = "2D",
     mother's track ends, both daughters start new tracks). In mother
     machine mode cell ids are made unique across growth channels.
 
-    Parameters:
-        imgs (np.ndarray): T(C)YX movie; channel 0 = phase contrast, other
-            channels are only used by DeLTA's own fluorescence features.
-        config: From :func:`delta_config` (default: ``presets``).
-        presets (str): "2D" or "mothermachine".
-        progress_bar (bool): Show DeLTA's progress bars.
-        return_position (bool): Also return the DeLTA ``Position`` (its
-            lineage with poles, lengths, growth rates per ROI).
+    Parameters
+    ----------
+    imgs : np.ndarray
+        T(C)YX movie; channel 0 = phase contrast, other channels are only
+        used by DeLTA's own fluorescence features.
+    config : delta.config.Config or None, optional
+        From `delta_config` (default None, built from `presets`).
+    presets : str, optional
+        "2D" or "mothermachine"; used when `config` is None
+        (default "2D").
+    progress_bar : bool, optional
+        Show DeLTA's progress bars (default False).
+    return_position : bool, optional
+        Also return the DeLTA `Position`, holding its lineage with poles,
+        lengths and growth rates per ROI (default False).
 
-    Returns:
-        tuple: (lineage DataFrame [label, t1, t2, parent], TYX int32 masks
-        labelled by track id[, delta Position]).
+    Returns
+    -------
+    lineage : pd.DataFrame
+        Lineage with one row per track and columns `label`, `t1`, `t2`
+        and `parent`.
+    tracked : np.ndarray
+        TYX int32 masks labelled by track id.
+    position : delta.pipeline.Position
+        Only when `return_position` is True.
+
+    See Also
+    --------
+    segment_delta : Segment a single frame.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.delta import track_delta
+    >>> movie, _ = bttf.synthetic_movie(n_t=6, shape=(96, 96))[:2]
+    >>> lineage, tracked = track_delta(movie)  # doctest: +SKIP
     """
     cfg = config or delta_config(presets)
     pos, frames = _position(imgs, cfg)
