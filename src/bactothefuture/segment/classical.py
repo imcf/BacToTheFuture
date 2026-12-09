@@ -1,11 +1,18 @@
 """Classical segmentation (no deep learning, no GPU), 2D and 3D.
 
-* :func:`segment_threshold`: global / local threshold + connected parts.
+All methods run on the CPU with scikit-image and SciPy, work on (Z)YX
+images and return int32 label images. Sizes are given in um and converted
+to voxels with the voxel size, so anisotropic stacks are handled.
+
+Contents:
+
+- `segment_threshold`: global / local threshold + connected parts.
   Enough for sparse, well separated cells.
-* :func:`segment_watershed`: threshold + distance-transform watershed.
+- `segment_watershed`: threshold + distance-transform watershed.
   Splits touching cells of any shape (rods, cocci, curved cells).
-* :func:`segment_spots`: Laplacian-of-Gaussian seeds + watershed, for
+- `segment_spots`: Laplacian-of-Gaussian seeds + watershed, for
   small round cells (cocci) packed in clusters.
+- `foreground`: the binary mask shared by all of them.
 """
 
 from __future__ import annotations
@@ -21,19 +28,48 @@ THRESHOLDS = ("otsu", "li", "triangle", "yen", "mean", "isodata", "local")
 def foreground(img: np.ndarray, threshold="otsu", voxel_um=1.0,
                smooth_um: float = 0.0, local_um: float = 5.0,
                fill: bool = True) -> np.ndarray:
-    """Binary foreground mask.
+    """Return a binary foreground mask.
 
-    Parameters:
-        img (np.ndarray): (Z)YX image.
-        threshold (str | float): A method in :data:`THRESHOLDS` or an
-            absolute intensity.
-        voxel_um (float | sequence): Voxel size (for smoothing / local).
-        smooth_um (float): Gaussian sigma before thresholding (um).
-        local_um (float): Window for ``threshold="local"`` (um).
-        fill (bool): Fill holes in the mask.
+    The image is optionally smoothed, thresholded globally (any
+    scikit-image `threshold_*` method or an absolute value) or locally,
+    and holes are filled.
 
-    Returns:
-        np.ndarray: Boolean mask.
+    Parameters
+    ----------
+    img : np.ndarray
+        (Z)YX image.
+    threshold : str or float, optional
+        A method in `THRESHOLDS` ("otsu", "li", "triangle", "yen",
+        "mean", "isodata", "local") or an absolute intensity
+        (default "otsu").
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis; used for smoothing
+        and the local window (default 1.0).
+    smooth_um : float, optional
+        Gaussian sigma applied before thresholding, in um (default 0.0,
+        no smoothing).
+    local_um : float, optional
+        Window size for `threshold="local"`, in um (default 5.0).
+    fill : bool, optional
+        Fill holes in the mask (default True).
+
+    Returns
+    -------
+    np.ndarray
+        Boolean mask, same shape as `img`.
+
+    See Also
+    --------
+    segment_threshold : Label the connected parts of this mask.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment import foreground
+    >>> image, _ = bttf.synthetic_cells((64, 64), n=6, seed=0)
+    >>> fg = foreground(image)
+    >>> print(fg.dtype, bool(fg.any()))
+    bool True
     """
     from skimage import filters
 
@@ -54,13 +90,25 @@ def foreground(img: np.ndarray, threshold="otsu", voxel_um=1.0,
 
 
 def h_dome_seeds(land: np.ndarray, h: float) -> np.ndarray:
-    """Top ``h`` of every peak of ``land`` (boolean caps).
+    """Return the top `h` of every peak of `land` (boolean caps).
 
     Two peaks get one connected cap if the saddle between them is less
-    than ``h`` below the lower peak, else separate caps. Unlike
-    ``skimage.morphology.h_maxima`` (which keeps only the exact top
+    than `h` below the lower peak, else separate caps. Unlike
+    `skimage.morphology.h_maxima` (which keeps only the exact top
     voxels), the small voxel-scale ripples along a rod's ridge do not
     break it into several seeds.
+
+    Parameters
+    ----------
+    land : np.ndarray
+        Landscape whose peaks are wanted (e.g. a distance map).
+    h : float
+        Height of the cap, in the units of `land`.
+
+    Returns
+    -------
+    np.ndarray
+        Boolean mask of the caps, same shape as `land`.
     """
     from skimage.morphology import reconstruction
 
@@ -72,18 +120,50 @@ def h_dome_seeds(land: np.ndarray, h: float) -> np.ndarray:
 def segment_threshold(img: np.ndarray, threshold="otsu", voxel_um=1.0,
                       smooth_um: float = 0.0, min_size: int = 0,
                       connectivity: int = 1) -> np.ndarray:
-    """Threshold + connected components.
+    """Segment by threshold and connected components.
 
-    Parameters:
-        img (np.ndarray): (Z)YX image.
-        threshold (str | float): See :func:`foreground`.
-        voxel_um (float | sequence): Voxel size (um).
-        smooth_um (float): Gaussian sigma before thresholding (um).
-        min_size (int): Smallest object (voxels).
-        connectivity (int): 1 = faces only (fewer merges).
+    The foreground (see `foreground`) is split into its connected parts,
+    each one becoming a label. Touching cells stay merged: use
+    `segment_watershed` for those.
 
-    Returns:
-        np.ndarray: Labels (int32).
+    Parameters
+    ----------
+    img : np.ndarray
+        (Z)YX image.
+    threshold : str or float, optional
+        Threshold method or absolute intensity, see `foreground`
+        (default "otsu").
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    smooth_um : float, optional
+        Gaussian sigma applied before thresholding, in um (default 0.0).
+    min_size : int, optional
+        Smallest object kept, in voxels (default 0, keep all).
+    connectivity : int, optional
+        1 = faces only (fewer merges), higher values also join edges or
+        corners (default 1).
+
+    Returns
+    -------
+    np.ndarray
+        Labels (int32), 0 = background.
+
+    See Also
+    --------
+    segment_watershed : Also splits touching cells.
+
+    Notes
+    -----
+    Works on 2D and 3D images.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment import segment_threshold
+    >>> image, _ = bttf.synthetic_cells((64, 64), n=6, seed=0)
+    >>> labels = segment_threshold(image, min_size=20)
+    >>> print(labels.dtype, int(labels.max()))
+    int32 3
     """
     from skimage.measure import label
     from skimage.morphology import remove_small_objects
@@ -105,29 +185,59 @@ def segment_watershed(img: np.ndarray, voxel_um=1.0, threshold="otsu",
     The distance to the background (in um, so anisotropic voxels are
     handled) peaks in the middle of each cell. Seeds are its h-maxima: a
     rod's long ridge gives a single seed, while the neck between two
-    touching cells must be ``seed_h_um`` shallower than both centres to
+    touching cells must be `seed_h_um` shallower than both centres to
     split them.
 
-    Parameters:
-        img (np.ndarray): (Z)YX image.
-        voxel_um (float | sequence): Voxel size (um).
-        threshold (str | float): Foreground threshold, see
-            :func:`foreground`. Ignored if ``mask`` is given.
-        smooth_um (float): Gaussian sigma before thresholding (um).
-        seed_h_um (float): Neck depth needed to split two cells (um).
-            Smaller = more splitting.
-        intensity_weight (float): Mix the normalised intensity into the
-            landscape (0 = distance only; helps when cells touch broadly
-            but are dimmer at the contact).
-        compactness (float): Compact watershed (> 0 = rounder regions).
-        min_size (int): Smallest object (voxels).
-        mask (np.ndarray | None): Precomputed foreground.
+    Parameters
+    ----------
+    img : np.ndarray
+        (Z)YX image.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    threshold : str or float, optional
+        Foreground threshold, see `foreground`. Ignored if `mask` is
+        given (default "otsu").
+    smooth_um : float, optional
+        Gaussian sigma applied before thresholding, in um (default 0.0).
+    seed_h_um : float, optional
+        Neck depth needed to split two cells, in um. Smaller = more
+        splitting (default 0.1).
+    intensity_weight : float, optional
+        Mix the normalised intensity into the landscape: 0 = distance
+        only, 1 = intensity only. Helps when cells touch broadly but are
+        dimmer at the contact (default 0.0).
+    compactness : float, optional
+        Compact watershed; values above 0 give rounder regions
+        (default 0.0).
+    min_size : int, optional
+        Smallest object kept, in voxels (default 0, keep all).
+    mask : np.ndarray or None, optional
+        Precomputed boolean foreground (default None, computed from
+        `threshold`).
 
-    Returns:
-        np.ndarray: Labels (int32).
+    Returns
+    -------
+    np.ndarray
+        Labels (int32), 0 = background. All zeros if the foreground is
+        empty.
 
-    Works on:
-        2D and 3D, any cell shape.
+    See Also
+    --------
+    segment_threshold : Without splitting.
+    segment_spots : Seeds from blob detection, for packed cocci.
+
+    Notes
+    -----
+    Works on 2D and 3D images, any cell shape.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment import segment_watershed
+    >>> image, truth = bttf.synthetic_cells((64, 64), n=6, seed=0)
+    >>> labels = segment_watershed(image, voxel_um=0.1, seed_h_um=0.15)
+    >>> print(labels.dtype, int(labels.max()))
+    int32 4
     """
     from skimage.measure import label
     from skimage.morphology import remove_small_objects
@@ -159,20 +269,50 @@ def segment_watershed(img: np.ndarray, voxel_um=1.0, threshold="otsu",
 def segment_spots(img: np.ndarray, radius_um: float, voxel_um=1.0,
                   threshold="otsu", min_rel_peak: float = 0.1,
                   min_size: int = 0) -> np.ndarray:
-    """Round cells (cocci): LoG peaks as seeds, watershed on intensity.
+    """Segment round cells (cocci) from LoG peaks and an intensity watershed.
 
-    Parameters:
-        img (np.ndarray): (Z)YX image.
-        radius_um (float): Typical cell radius (um).
-        voxel_um (float | sequence): Voxel size (um).
-        threshold (str | float): Foreground threshold, see
-            :func:`foreground`.
-        min_rel_peak (float): Discard LoG peaks below this fraction of the
-            strongest one.
-        min_size (int): Smallest object (voxels).
+    A Laplacian-of-Gaussian filter tuned to `radius_um` highlights cell
+    centres; its local maxima inside the foreground seed a watershed on
+    the (inverted) image intensity.
 
-    Returns:
-        np.ndarray: Labels (int32).
+    Parameters
+    ----------
+    img : np.ndarray
+        (Z)YX image.
+    radius_um : float
+        Typical cell radius, in um.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    threshold : str or float, optional
+        Foreground threshold, see `foreground` (default "otsu").
+    min_rel_peak : float, optional
+        Discard LoG peaks below this fraction of the strongest one
+        (default 0.1).
+    min_size : int, optional
+        Smallest object kept, in voxels (default 0, keep all).
+
+    Returns
+    -------
+    np.ndarray
+        Labels (int32), 0 = background.
+
+    See Also
+    --------
+    segment_watershed : Seeds from the distance transform.
+
+    Notes
+    -----
+    Works on 2D and 3D images.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.segment import segment_spots
+    >>> image, _ = bttf.synthetic_cells((64, 64), n=6, kind="coccus",
+    ...                                 seed=0)
+    >>> labels = segment_spots(image, radius_um=4.0)
+    >>> print(labels.dtype, int(labels.max()))
+    int32 6
     """
     from skimage.feature import peak_local_max
     from skimage.morphology import remove_small_objects

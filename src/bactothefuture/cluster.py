@@ -1,12 +1,19 @@
-"""Colony / cluster analysis: who is inside, who leaves, how fast.
+"""Colony and cluster analysis: who is inside, who leaves, how fast.
 
-* :func:`cluster_membership`: cells closer than ``link_um`` form a
-  cluster; the largest one is "the colony".
-* :func:`add_cluster_and_motion`: per tracked cell, inside / exit flags
-  and drift-corrected speeds.
-* :func:`frame_table` + :func:`escape_tracks`: exits without tracking the
-  whole colony (only the few cells outside are linked), much more robust
-  in dense biofilms.
+Cells closer than a link distance form a cluster; the largest cluster is
+"the colony". This module tells which cells are inside it, which ones
+leave it, and how fast they move.
+
+Contents:
+
+- `cluster_labels`, `cluster_membership`, `cluster_footprint`: cluster
+  of every cell of one frame, and the outline of the colony.
+- `add_cluster_and_motion`: per tracked cell, inside / exit flags and
+  drift-corrected speeds.
+- `frame_table` + `escape_tracks`: exits without tracking the whole
+  colony (only the few cells outside are linked), much more robust in
+  dense biofilms.
+- `summary_per_frame`: per-frame counts and median speeds for plotting.
 """
 
 from __future__ import annotations
@@ -17,24 +24,46 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage as ndi
 
-from ._utils import as_spacing
+from ._utils import as_spacing, pmap
 from .measure import measure
 from .motion import add_motion
 
 
 def cluster_labels(masks: np.ndarray, voxel_um=1.0,
                    link_um: float = 1.0) -> dict[int, int]:
-    """Cluster id of every cell of one frame (1 = largest cluster).
+    """Assign every cell of one frame to a cluster.
 
-    Cells closer than ``link_um`` (surface to surface) are connected.
+    Cells closer than `link_um` (surface to surface) are connected; the
+    connected groups are ranked by cell count, so cluster 1 is always the
+    largest colony.
 
-    Parameters:
-        masks (np.ndarray): (Z)YX labels of one frame.
-        voxel_um (float | sequence): Voxel size (um).
-        link_um (float): Max gap between two cells of the same cluster.
+    Parameters
+    ----------
+    masks : np.ndarray
+        (Z)YX labels of one frame.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    link_um : float, optional
+        Largest gap between two cells of the same cluster, in um
+        (default 1.0).
 
-    Returns:
-        dict: {label: cluster id}, ids ranked by cell count (1 = most).
+    Returns
+    -------
+    dict of int to int
+        Cluster id of every label, ranked by cell count (1 = largest).
+
+    See Also
+    --------
+    cluster_membership : Inside / outside the largest cluster.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> m = np.zeros((1, 5, 12), int)
+    >>> m[0, 1:3, 1:3], m[0, 1:3, 4:6], m[0, 1:3, 10:12] = 1, 2, 3
+    >>> bttf.cluster_labels(m, voxel_um=1.0, link_um=2.0)
+    {1: 1, 2: 1, 3: 2}
     """
     masks = np.asarray(masks)
     fg = masks > 0
@@ -56,10 +85,35 @@ def cluster_labels(masks: np.ndarray, voxel_um=1.0,
 
 def cluster_membership(masks: np.ndarray, voxel_um=1.0,
                        link_um: float = 1.0) -> dict[int, bool]:
-    """Which cells of one frame belong to the largest cluster.
+    """Tell which cells of one frame belong to the largest cluster.
 
-    Returns:
-        dict: {label: inside_largest_cluster}.
+    Parameters
+    ----------
+    masks : np.ndarray
+        (Z)YX labels of one frame.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    link_um : float, optional
+        Largest gap between two cells of the same cluster, in um
+        (default 1.0).
+
+    Returns
+    -------
+    dict of int to bool
+        For every label, True when the cell is in the largest cluster.
+
+    See Also
+    --------
+    cluster_labels : Full cluster ranking.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> m = np.zeros((1, 5, 12), int)
+    >>> m[0, 1:3, 1:3], m[0, 1:3, 4:6], m[0, 1:3, 10:12] = 1, 2, 3
+    >>> bttf.cluster_membership(m, voxel_um=1.0, link_um=2.0)
+    {1: True, 2: True, 3: False}
     """
     return {k: v == 1 for k, v in cluster_labels(masks, voxel_um,
                                                  link_um).items()}
@@ -67,20 +121,43 @@ def cluster_membership(masks: np.ndarray, voxel_um=1.0,
 
 def cluster_footprint(masks: np.ndarray, voxel_um=1.0,
                       link_um: float = 1.0) -> np.ndarray:
-    """Filled footprint of the largest cluster of one frame.
+    """Return the filled footprint of the largest cluster of one frame.
 
     The cells of the largest cluster, with the gaps between them (up to
-    ``link_um``) and enclosed holes filled: the outline of the colony,
-    whatever happens to single cells inside it. Used to register frames
-    on the colony (see :func:`bactothefuture.estimate_drift`).
+    `link_um`) and enclosed holes filled: the outline of the colony,
+    whatever happens to single cells inside it. Used to register frames on
+    the colony (see `bttf.estimate_drift`).
 
-    Parameters:
-        masks (np.ndarray): (Z)YX labels of one frame.
-        voxel_um (float | sequence): Voxel size (um).
-        link_um (float): Max gap between two cells of the same cluster.
+    Parameters
+    ----------
+    masks : np.ndarray
+        (Z)YX labels of one frame.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    link_um : float, optional
+        Largest gap between two cells of the same cluster, in um
+        (default 1.0).
 
-    Returns:
-        np.ndarray: Boolean (Z)YX mask.
+    Returns
+    -------
+    np.ndarray
+        Boolean (Z)YX mask, all False when the frame has no cell.
+
+    See Also
+    --------
+    cluster_membership : Which cells are in the colony.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> m = np.zeros((1, 5, 12), int)
+    >>> m[0, 1:3, 1:3], m[0, 1:3, 4:6], m[0, 1:3, 10:12] = 1, 2, 3
+    >>> fp = bttf.cluster_footprint(m, voxel_um=1.0, link_um=2.0)
+    >>> fp.shape, fp.dtype.name
+    ((1, 5, 12), 'bool')
+    >>> bool(fp[..., :8].any()), bool(fp[..., 8:].any())
+    (True, False)
     """
     masks = np.asarray(masks)
     keep = [k for k, v in cluster_membership(masks, voxel_um,
@@ -96,12 +173,51 @@ def cluster_footprint(masks: np.ndarray, voxel_um=1.0,
 
 def add_cluster(df: pd.DataFrame, masks: np.ndarray, voxel_um=1.0,
                 link_um: float = 1.0, id_name: str = "track_id"):
-    """Add ``cluster`` (rank, 1 = largest) and ``inside`` columns."""
-    cl = {}
-    for t, m in enumerate(masks):
-        for lab, c in cluster_labels(np.asarray(m), voxel_um,
-                                     link_um).items():
-            cl[(t, lab)] = c
+    """Add the cluster rank and inside flag of every cell to a table.
+
+    Frames are processed in parallel worker processes (see `BTTF_N_JOBS`).
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Table with a `t` column (frame index into `masks`) and `id_name`.
+    masks : np.ndarray
+        T(Z)YX labels; the labels must match the `id_name` column.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um (default 1.0).
+    link_um : float, optional
+        Largest gap between two cells of the same cluster, in um
+        (default 1.0).
+    id_name : str, optional
+        Column holding the label of each row (default "track_id").
+
+    Returns
+    -------
+    pd.DataFrame
+        Copy of `df` with `cluster` (rank, 1 = largest, 0 = not found) and
+        `inside` (`cluster == 1`) columns.
+
+    See Also
+    --------
+    cluster_labels : Per-frame clustering.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.cluster import add_cluster
+    >>> m = np.zeros((1, 1, 5, 12), int)
+    >>> m[0, 0, 1:3, 1:3], m[0, 0, 1:3, 4:6] = 1, 2
+    >>> m[0, 0, 1:3, 10:12] = 3
+    >>> df = pd.DataFrame({"t": [0, 0, 0], "track_id": [1, 2, 3]})
+    >>> add_cluster(df, m, 1.0, 2.0).inside.tolist()
+    [True, True, False]
+    """
+    per_frame = pmap(cluster_labels, len(masks), lambda t: (
+        np.asarray(masks[t]), voxel_um, link_um), what="clusters")
+    cl = {(t, lab): c for t, d in enumerate(per_frame)
+          for lab, c in d.items()}
     df = df.copy()
     df["cluster"] = [cl.get((t, i), 0) for t, i in zip(df.t, df[id_name])]
     df["inside"] = df.cluster == 1
@@ -110,23 +226,47 @@ def add_cluster(df: pd.DataFrame, masks: np.ndarray, voxel_um=1.0,
 
 def add_cluster_and_motion(df: pd.DataFrame, tracked: np.ndarray,
                            voxel_um, dt_s: float, link_um: float = 1.0):
-    """Add ``inside``, ``exit``, speed and drift-corrected speed columns.
+    """Add inside / exit flags and raw and drift-corrected speeds.
 
-    ``speed_um_min`` is the raw centroid speed between consecutive frames;
-    ``speed_rel_um_min`` subtracts the mean displacement of cluster cells
-    (stage / colony drift), i.e. the motion *within* the cluster. ``exit``
-    is True on the frame a track goes from inside to outside.
+    `speed_um_min` is the raw centroid speed between consecutive frames;
+    `speed_rel_um_min` subtracts the mean displacement of cluster cells
+    (stage / colony drift), i.e. the motion *within* the cluster. `exit` is
+    True on the frame a track goes from inside to outside.
 
-    Parameters:
-        df (pd.DataFrame): From :func:`bactothefuture.measure.track_table`
-            (``t`` must be the frame index into ``tracked``).
-        tracked (np.ndarray): T(Z)YX track-labelled masks.
-        voxel_um (float | sequence): Voxel size (um).
-        dt_s (float): Time between frames (s).
-        link_um (float): See :func:`cluster_labels`.
+    Parameters
+    ----------
+    df : pd.DataFrame
+        From `bttf.track_table` (`t` must be the frame index into
+        `tracked`).
+    tracked : np.ndarray
+        T(Z)YX track-labelled masks.
+    voxel_um : float or sequence of float
+        Voxel size in um.
+    dt_s : float
+        Time between frames, in s.
+    link_um : float, optional
+        Largest gap between two cells of the same cluster, in um
+        (default 1.0). See `cluster_labels`.
 
-    Returns:
-        pd.DataFrame: Copy of ``df`` with the new columns.
+    Returns
+    -------
+    pd.DataFrame
+        Copy of `df`, sorted by track and time, with the `cluster`,
+        `inside`, `exit`, `speed_um_min` and `speed_rel_um_min` columns
+        (plus the per-step displacements).
+
+    See Also
+    --------
+    bactothefuture.motion.add_motion : Speed columns only.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=2, shape=(32, 32), n=1)
+    >>> df = bttf.track_table(labs, 1.0)  # doctest: +SKIP
+    >>> out = bttf.cluster.add_cluster_and_motion(
+    ...     df, labs, 1.0, 60.0)  # doctest: +SKIP
     """
     df = add_cluster(df, tracked, voxel_um, link_um)
     df = add_motion(df, dt_s, reference=df.inside)
@@ -136,11 +276,41 @@ def add_cluster_and_motion(df: pd.DataFrame, tracked: np.ndarray,
 
 
 def summary_per_frame(df: pd.DataFrame, dt_s: float) -> pd.DataFrame:
-    """Per-frame counts and median speeds for plotting.
+    """Summarise the cluster table per frame for plotting.
 
-    Returns:
-        pd.DataFrame indexed by t: n_cells, n_inside, n_outside, exits,
-        cum_exits, median speeds, time_min.
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Output of `add_cluster_and_motion`: `t`, `track_id`, `inside`,
+        `exit`, `speed_um_min` and `speed_rel_um_min`.
+    dt_s : float
+        Time between frames, in s.
+
+    Returns
+    -------
+    pd.DataFrame
+        Indexed by `t` with `n_cells`, `n_inside`, `n_outside`, `exits`,
+        `cum_exits`, `speed_inside` (median drift-corrected speed of inside
+        cells, um/min), `speed_outside` (median raw speed of outside cells,
+        um/min) and `time_min`.
+
+    See Also
+    --------
+    add_cluster_and_motion : Builds the input table.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> df = pd.DataFrame({
+    ...     "t": [0, 0, 1, 1], "track_id": [1, 2, 1, 2],
+    ...     "inside": [True, True, True, False],
+    ...     "exit": [False, False, False, True],
+    ...     "speed_um_min": [0.0, 0.0, 1.0, 2.0],
+    ...     "speed_rel_um_min": [0.0, 0.0, 0.5, 2.0]})
+    >>> s = bttf.summary_per_frame(df, dt_s=60.0)
+    >>> s.cum_exits.tolist(), s.n_outside.tolist(), s.time_min.tolist()
+    ([0, 1], [0, 1], [0.0, 1.0])
     """
     with warnings.catch_warnings():  # frames without outside cells
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -161,33 +331,77 @@ def summary_per_frame(df: pd.DataFrame, dt_s: float) -> pd.DataFrame:
 
 def frame_table(masks: np.ndarray, voxel_um=1.0, link_um: float = 1.0,
                 shifts: np.ndarray | None = None) -> pd.DataFrame:
-    """Centroid (um), size and cluster membership of every cell, per frame.
+    """Measure every cell of every frame, with its cluster membership.
 
-    Parameters:
-        masks (np.ndarray): T(Z)YX labels (need not be tracked).
-        voxel_um (float | sequence): Voxel size (um).
-        link_um (float): See :func:`cluster_labels`.
-        shifts (np.ndarray | None): Drift from
-            :func:`bactothefuture.registration.estimate_drift` (voxels);
-            centroids are then given in the drift-corrected frame.
+    Frames are processed in parallel worker processes (see `BTTF_N_JOBS`).
+    The masks need not be tracked: this is the input of `escape_tracks`.
 
-    Returns:
-        pd.DataFrame: t, label, (z,) y, x, volume_um3 | area_um2, cluster,
-        inside.
+    Parameters
+    ----------
+    masks : np.ndarray
+        T(Z)YX labels (need not be tracked).
+    voxel_um : float or sequence of float, optional
+        Voxel size in um (default 1.0).
+    link_um : float, optional
+        Largest gap between two cells of the same cluster, in um
+        (default 1.0).
+    shifts : np.ndarray or None, optional
+        Drift per frame in voxels, from `bttf.estimate_drift`; centroids are
+        then given in the drift-corrected frame (default None).
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per cell and frame: `t`, `label`, (`z`,) `y`, `x` (um),
+        `volume_um3` or `area_um2`, `cluster` and `inside`.
+
+    See Also
+    --------
+    escape_tracks : Track the cells that are outside the cluster.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> m = np.zeros((1, 5, 12), int)  # one 2D frame: no worker process
+    >>> m[0, 1:3, 1:3], m[0, 1:3, 4:6], m[0, 1:3, 10:12] = 1, 2, 3
+    >>> cells = bttf.frame_table(m, 1.0, link_um=2.0)
+    >>> cells.label.tolist(), cells.inside.tolist()
+    ([1, 2, 3], [True, True, False])
     """
-    rows = []
-    for t, m in enumerate(masks):
-        m = np.asarray(m)
-        p = measure(m, voxel_um)
+    rows = pmap(_frame_cells, len(masks), lambda t: (
+        np.asarray(masks[t]), voxel_um, link_um), what="frame table")
+    for t, p in enumerate(rows):
         ax = [a for a in ("z", "y", "x") if a in p]
         if shifts is not None and len(p):
-            p[ax] += np.asarray(shifts[t]) * as_spacing(voxel_um, m.ndim)
-        cl = cluster_labels(m, voxel_um, link_um)
-        p["cluster"] = [cl.get(int(lab), 0) for lab in p.label]
-        p["inside"] = p.cluster == 1
+            p[ax] += np.asarray(shifts[t]) * as_spacing(voxel_um,
+                                                        len(ax))
         p.insert(0, "t", t)
-        rows.append(p)
     return pd.concat(rows, ignore_index=True)
+
+
+def _frame_cells(m: np.ndarray, voxel_um, link_um: float) -> pd.DataFrame:
+    """Measure the cells of one frame with their cluster (worker process).
+
+    Parameters
+    ----------
+    m : np.ndarray
+        (Z)YX labels of one frame.
+    voxel_um : float or sequence of float
+        Voxel size in um.
+    link_um : float
+        Largest gap between two cells of the same cluster, in um.
+
+    Returns
+    -------
+    pd.DataFrame
+        `bttf.measure` table with `cluster` and `inside` columns.
+    """
+    p = measure(m, voxel_um)
+    cl = cluster_labels(m, voxel_um, link_um)
+    p["cluster"] = [cl.get(int(lab), 0) for lab in p.label]
+    p["inside"] = p.cluster == 1
+    return p
 
 
 def escape_tracks(cells: pd.DataFrame, dt_s: float,
@@ -195,20 +409,45 @@ def escape_tracks(cells: pd.DataFrame, dt_s: float,
     """Track only the cells outside the cluster, back to where they left.
 
     Each outside cell of frame t is linked to the nearest cell of frame t-1
-    (inside or outside, one-to-one, within ``max_step_um``). A link to an
+    (inside or outside, one-to-one, within `max_step_um`). A link to an
     inside cell marks an exit; a link to an outside cell continues that
-    cell's escape track. These cells are few and well separated, so this
-    is far more reliable than tracking the whole colony.
+    cell's escape track. These cells are few and well separated, so this is
+    far more reliable than tracking the whole colony.
 
-    Parameters:
-        cells (pd.DataFrame): Output of :func:`frame_table`.
-        dt_s (float): Time between frames (s).
-        max_step_um (float): Largest allowed displacement between frames.
+    Parameters
+    ----------
+    cells : pd.DataFrame
+        Output of `frame_table`.
+    dt_s : float
+        Time between frames, in s.
+    max_step_um : float, optional
+        Largest allowed displacement between frames, in um (default 3.0).
 
-    Returns:
-        pd.DataFrame: the outside cells with escape_id, exit (True on the
-        frame the cell left the cluster), from_label (linked cell in t-1),
-        speed_um_min and n_frames (length of its escape track).
+    Returns
+    -------
+    pd.DataFrame
+        The outside cells with `escape_id`, `exit` (True on the frame the
+        cell left the cluster), `from_label` (linked cell in t-1, 0 if
+        none), `speed_um_min` (NaN without link) and `n_frames` (length of
+        its escape track).
+
+    See Also
+    --------
+    frame_table : Builds the input table.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> cells = pd.DataFrame({
+    ...     "t": [0, 0, 1, 1], "label": [1, 2, 1, 2],
+    ...     "y": [0.0, 5.0, 0.0, 6.0], "x": [0.0, 0.0, 0.0, 0.0],
+    ...     "inside": [True, True, True, False]})
+    >>> esc = bttf.escape_tracks(cells, dt_s=60.0)
+    >>> esc.exit.tolist(), esc.from_label.tolist()
+    ([True], [2])
+    >>> round(float(esc.speed_um_min.iloc[0]), 2)
+    1.0
     """
     from scipy.optimize import linear_sum_assignment
     from scipy.spatial.distance import cdist

@@ -1,36 +1,64 @@
 """BacToTheFuture: segment, track and analyse bacteria over time.
 
-Quick start::
+Load a movie, segment the cells, track and link them through divisions,
+then measure shape, growth, motion and colony structure. Every step is
+a plain function on numpy arrays and pandas tables, and the whole
+pipeline can be run from a YAML file.
 
-    import bactothefuture as bttf
+Quick start:
 
-    imgs, voxel, _ = bttf.load_image("movie.czi")          # TCZYX
-    masks = bttf.segment_stack(imgs[:, 0], "watershed", voxel_um=voxel)
-    lineage, tracked = bttf.track(masks, method="lap", voxel_um=voxel)
-    cells = bttf.track_table(tracked, voxel)
-    cycles = bttf.cell_cycles(lineage, cells, dt_s=300)
+```python
+import bactothefuture as bttf
 
-Or the whole pipeline from a YAML file: ``bttf run config.yaml``.
+imgs, voxel, _ = bttf.load_image("movie.czi")          # TCZYX
+masks = bttf.segment_stack(imgs[:, 0], "watershed", voxel_um=voxel)
+lineage, tracked = bttf.track(masks, method="lap", voxel_um=voxel)
+cells = bttf.track_table(tracked, voxel)
+cycles = bttf.cell_cycles(lineage, cells, dt_s=300)
+```
 
-Where we're going, we don't need ground truth (but :mod:`.evaluate`
-helps if you have some).
+Or the whole pipeline from a YAML file: `bttf run config.yaml`.
+
+Where we're going, we don't need ground truth (but
+`bactothefuture.evaluate` helps if you have some).
+
+Contents:
+
+| Module | Purpose |
+| --- | --- |
+| `io` | Read and write images, CTC and TrackMate files. |
+| `preprocess` | Denoise, normalise, background and depth correction. |
+| `registration` | Drift estimation and correction. |
+| `segment` | Segmentation methods and the stack driver. |
+| `labels` | Size filters, borders, holes, merge and split. |
+| `track` | Tracking, lineages and division handling. |
+| `measure` | Per-cell shape and intensity tables. |
+| `growth` | Growth rates and cell cycles. |
+| `motion` | Mean squared displacement and motility. |
+| `cluster` | Colony (cluster) membership and escape tracks. |
+| `flow` | Cell speeds from optical flow, without tracking. |
+| `evaluate` | Scores against ground truth. |
+| `synthetic` | Synthetic cells and movies with ground truth. |
+| `pipeline` | `Pipeline`, `run` and `load_config` for YAML runs. |
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
-from ._utils import (cache_dir, enable_logging, um_to_voxels,  # noqa: E402
+from ._utils import (Progress, Steps, cache_dir,  # noqa: E402
+                     enable_logging, quiet_others, um_to_voxels,
                      voxel_volume)
 from .cluster import (add_cluster_and_motion, cluster_labels,  # noqa: E402
                       cluster_footprint, cluster_membership,
                       escape_tracks, frame_table,
                       summary_per_frame)
 from .evaluate import (average_precision, division_scores,  # noqa: E402
-                       export_crops, seg_scores, track_scores)
+                       export_crops, seg_scores, seg_scores_stack,
+                       track_scores)
 from .flow import flow_cell_speeds  # noqa: E402
 from .growth import (cell_cycles, growth_rates,  # noqa: E402
                      instantaneous_growth, population_growth)
 from .io import (export_trackmate, load_image, read_ctc,  # noqa: E402
-                 save_tif, write_ctc)
+                 save_tif, tracks_to_napari, write_ctc)
 from .labels import (drop_small_labels, fill_holes,  # noqa: E402
                      filter_by_size, merge_fragments, merge_small,
                      relabel, remove_border, split_by_cores)
@@ -45,13 +73,17 @@ from .registration import (apply_drift, cluster_drift,  # noqa: E402
 from .segment import get_segmenter, segment, segment_stack  # noqa: E402
 from .synthetic import (synthetic_cells, synthetic_movie,  # noqa: E402
                         synthetic_rods)
-from .track import (add_generations, clean_tracks,  # noqa: E402
-                    lineage_from_masks, split_at_divisions, track,
-                    track_lap, validate_lineage)
+# `bttf.track` is the tracking function, which hides the `track`
+# subpackage: its helpers are all exported here as `bttf.<name>`
+from .track import (add_generations, ancestors, children,  # noqa: E402
+                    clean_tracks, descendants, filter_tracks,
+                    lineage_from_masks, split_at_divisions, to_networkx,
+                    track, track_lap, validate_lineage)
 
 __all__ = [
     "__version__", "Pipeline", "run", "load_config",
     "load_image", "save_tif", "write_ctc", "read_ctc", "export_trackmate",
+    "tracks_to_napari",
     "to_isotropic", "normalize", "norm_limits", "apply_norm", "preprocess",
     "estimate_drift", "cluster_drift", "apply_drift",
     "segment", "segment_stack", "get_segmenter",
@@ -61,6 +93,7 @@ __all__ = [
     "remove_border", "relabel", "um_to_voxels", "voxel_volume",
     "track", "track_lap", "clean_tracks", "lineage_from_masks",
     "validate_lineage", "split_at_divisions", "add_generations",
+    "children", "ancestors", "descendants", "to_networkx", "filter_tracks",
     "measure", "measure_stack", "track_table", "classify_shape",
     "growth_rates", "instantaneous_growth", "cell_cycles",
     "population_growth",
@@ -69,8 +102,9 @@ __all__ = [
     "add_cluster_and_motion",
     "summary_per_frame", "frame_table", "escape_tracks",
     "flow_cell_speeds",
-    "seg_scores", "average_precision", "division_scores", "track_scores",
+    "seg_scores", "seg_scores_stack", "average_precision",
+    "division_scores", "track_scores",
     "export_crops",
     "synthetic_cells", "synthetic_rods", "synthetic_movie",
-    "cache_dir", "enable_logging",
+    "cache_dir", "enable_logging", "Progress", "Steps", "quiet_others",
 ]

@@ -58,6 +58,7 @@ all = [
     "bactothefuture[notebook,plot]",
 ]
 test = ["pytest>=7", "matplotlib>=3.7"]
+docs = ["zensical>=0.0.72", "mkdocstrings[python]>=0.24"]
 
 [project.scripts]
 bttf = "bactothefuture.cli:main"
@@ -65,6 +66,7 @@ bactothefuture = "bactothefuture.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/lguerard/BacToTheFuture"
+Documentation = "https://imcf.one/BacToTheFuture/"
 Issues = "https://github.com/lguerard/BacToTheFuture/issues"
 
 [tool.hatch.version]
@@ -147,9 +149,19 @@ bioio-tifffile = "*"
 [tool.pixi.feature.gpu.target.win-64.pypi-dependencies]
 dbscan = { path = "vendor/dbscan-shim" }
 
+[tool.pixi.feature.docs.pypi-dependencies]
+zensical = ">=0.0.72"
+mkdocstrings = { version = ">=0.24", extras = ["python"] }
+
+[tool.pixi.feature.docs.tasks]
+docs = "zensical serve"                  # live preview, http://127.0.0.1:8000
+docs-build = "zensical build --strict"   # as CI: fails on broken references
+doctest = "pytest -q --doctest-modules src"
+
 [tool.pixi.environments]
 default = ["test"]
 gpu = ["test", "dev", "gpu"]
+docs = ["test", "docs"]
 
 [tool.pixi.tasks]
 test = "pytest -q -m 'not slow'"

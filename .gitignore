@@ -21,3 +21,6 @@ ctc_eval/
 
 # pytest temp dirs on network shares
 pytest-cache-files-*/
+
+# documentation build
+site/

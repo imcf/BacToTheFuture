@@ -3,10 +3,25 @@
 load -> resample / preprocess -> segment -> clean labels -> register ->
 track -> clean tracks -> measure -> growth, cluster, motility -> export.
 
-Each step's results are cached in ``<output>/cache/<step>_<hash>``; the
+Each step's results are cached in `<output>/cache/<step>_<hash>`; the
 hash covers every setting the step depends on, so rerunning after a change
-only recomputes what is affected. See ``bttf init-config`` for a
+only recomputes what is affected. See `bttf init-config` for a
 commented template.
+
+| name | purpose |
+| --- | --- |
+| `DEFAULTS` | Default configuration, section by section |
+| `load_config` | Merge a file or dict into the defaults |
+| `config_template` | Commented YAML template |
+| `Pipeline` | The steps, one by one or all at once |
+| `run` | Run the whole pipeline |
+
+Examples
+--------
+>>> import bactothefuture as bttf
+>>> cfg = bttf.load_config({"track": {"method": "lap"}})
+>>> cfg["input"]["dt_s"]
+60.0
 """
 
 from __future__ import annotations
@@ -18,7 +33,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ._utils import cache_dir, log, um_to_voxels
+from ._utils import Progress, Steps, cache_dir, log, um_to_voxels
 
 DEFAULTS: dict = {
     "input": {
@@ -71,6 +86,22 @@ DEFAULTS: dict = {
 
 
 def _merge(base: dict, new: dict) -> dict:
+    """Return a deep copy of `base` updated recursively with `new`.
+
+    `params` dictionaries are replaced, not merged.
+
+    Parameters
+    ----------
+    base : dict
+        Defaults.
+    new : dict
+        Values that override the defaults.
+
+    Returns
+    -------
+    dict
+        Merged configuration.
+    """
     out = copy.deepcopy(base)
     for k, v in (new or {}).items():
         if isinstance(v, dict) and isinstance(out.get(k), dict) \
@@ -82,9 +113,32 @@ def _merge(base: dict, new: dict) -> dict:
 
 
 def load_config(config) -> dict:
-    """Full configuration from a YAML / JSON file or a (partial) dict.
+    """Build the full configuration from a file or a (partial) dict.
 
-    Missing keys are filled from :data:`DEFAULTS`.
+    Missing keys are filled from `DEFAULTS`. Sections are merged key by
+    key, except `params` dictionaries, which are replaced as a whole.
+
+    Parameters
+    ----------
+    config : str or Path or dict
+        Path to a YAML file, or to a JSON file (name ending in `.json`),
+        or a dict with any subset of the keys of `DEFAULTS`.
+
+    Returns
+    -------
+    dict
+        Complete configuration (a new object; `DEFAULTS` is untouched).
+
+    See Also
+    --------
+    Pipeline : Run a configuration.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> cfg = bttf.load_config({"segment": {"method": "threshold"}})
+    >>> cfg["segment"]["method"], cfg["segment"]["fill_holes"]
+    ('threshold', True)
     """
     if isinstance(config, (str, Path)):
         txt = Path(config).read_text(encoding="utf-8")
@@ -98,7 +152,21 @@ def load_config(config) -> dict:
 
 
 def config_template() -> str:
-    """Commented YAML template (written by ``bttf init-config``)."""
+    """Return the commented YAML template.
+
+    This is the text written by `bttf init-config`.
+
+    Returns
+    -------
+    str
+        Contents of the packaged `config_template.yaml`.
+
+    Examples
+    --------
+    >>> from bactothefuture.pipeline import config_template
+    >>> isinstance(config_template(), str)
+    True
+    """
     return (Path(__file__).with_name("config_template.yaml")
             .read_text(encoding="utf-8"))
 
@@ -106,16 +174,66 @@ def config_template() -> str:
 class Pipeline:
     """Run the steps of a configuration one by one or all at once.
 
-    >>> p = Pipeline("config.yaml")
-    >>> p.run()                # everything
-    >>> p.segment(); p.track() # or step by step (results on attributes)
+    Each step runs the steps before it when their results are missing, and
+    returns `self` so that calls can be chained. Without `input.path`,
+    the pipeline works on a synthetic demo movie with ground truth (see
+    `Pipeline.score`). The output folder is created on construction.
 
-    Attributes after running: ``imgs``, ``masks``, ``lineage``,
-    ``tracked``, ``cells`` (per cell and frame), ``tracks`` (per track),
-    ``summary`` (per frame), ``voxel`` (um).
+    Parameters
+    ----------
+    config : str or Path or dict or None, optional
+        Configuration file (YAML or JSON) or a partial dict, merged into
+        `DEFAULTS` by `load_config` (default None, all defaults).
+
+    Attributes
+    ----------
+    cfg : dict
+        Full configuration.
+    out : Path
+        Output folder.
+    imgs : np.ndarray or None
+        T(Z)YX images, after `load`.
+    masks : np.ndarray or None
+        T(Z)YX labels, after `segment`.
+    lineage : pd.DataFrame or None
+        Track lineage, after `track`.
+    tracked : np.ndarray or None
+        T(Z)YX masks labelled by track id, after `track`.
+    cells : pd.DataFrame or None
+        One row per cell and frame, after `analyse`.
+    tracks : pd.DataFrame or None
+        One row per track, after `analyse`.
+    summary : pd.DataFrame or None
+        One row per frame, after `analyse` (needs `analysis.link_um`).
+    voxel : tuple of float or None
+        Voxel size in um, after `load`.
+
+    See Also
+    --------
+    run : Run the whole pipeline in one call.
+    load_config : Build the configuration.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> import bactothefuture as bttf
+    >>> with tempfile.TemporaryDirectory() as out:
+    ...     p = bttf.Pipeline({"output": {"dir": out}})
+    ...     print(p.cfg["track"]["method"])
+    lap
+    >>> p = bttf.Pipeline({"output": {"dir": "demo"}})  # doctest: +SKIP
+    >>> p.run()  # doctest: +SKIP
+    >>> p.segment().track()  # doctest: +SKIP
     """
 
     def __init__(self, config=None):
+        """Load the configuration and create the output folder.
+
+        Parameters
+        ----------
+        config : str or Path or dict or None, optional
+            See the class docstring.
+        """
         self.cfg = load_config(config or {})
         self.out = Path(self.cfg["output"]["dir"])
         self.out.mkdir(parents=True, exist_ok=True)
@@ -128,6 +246,20 @@ class Pipeline:
 
     # -- helpers -----------------------------------------------------------
     def _dir(self, step: str, **params) -> Path | None:
+        """Return the cache folder of a step, or None if caching is off.
+
+        Parameters
+        ----------
+        step : str
+            Step name.
+        **params
+            Settings the step depends on; they are hashed in the name.
+
+        Returns
+        -------
+        Path or None
+            Folder `<step>_<hash>` under the cache, or None.
+        """
         if not self.cfg["output"]["cache"]:
             return None
         d = cache_dir(self.cache, step, **params)
@@ -136,6 +268,20 @@ class Pipeline:
 
     @staticmethod
     def _load(d: Path | None, *names):
+        """Read cached files from `d`; None if one is missing.
+
+        Parameters
+        ----------
+        d : Path or None
+            Cache folder.
+        *names
+            File names (`.csv`, `.npy` or TIFF).
+
+        Returns
+        -------
+        list or None
+            One DataFrame or array per name, or None.
+        """
         if d is None or not all((d / n).exists() for n in names):
             return None
         import tifffile
@@ -153,7 +299,22 @@ class Pipeline:
 
     # -- steps -------------------------------------------------------------
     def load(self):
-        """Read (or synthesise), crop, resample, preprocess, normalise."""
+        """Read (or synthesise), crop, resample, preprocess, normalise.
+
+        Reads the file in `input.path`, or builds a synthetic movie when
+        it is None. Sets `imgs` and `voxel` (um).
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+
+        Raises
+        ------
+        ValueError
+            If the voxel size is neither in the file nor in
+            `input.voxel_um`.
+        """
         from .preprocess import (apply_norm, norm_limits, preprocess,
                                  to_isotropic)
 
@@ -189,6 +350,7 @@ class Pipeline:
             "deconv_sigma_um")}
         steps["denoise_um"] = cp["denoise_um"] or 0
         imgs, lim = [], None
+        progress = Progress("load", len(idx))
         for t in idx:
             v = np.asarray(data[t][crop], np.float32)
             if cp["iso_um"]:
@@ -200,7 +362,7 @@ class Pipeline:
                 lim = lim or norm_limits(v, *cp["normalize"])
                 v = apply_norm(v, *lim)
             imgs.append(v)
-            log.info("loaded frame %d %s", t, v.shape)
+            progress(f"{v.shape}")
         self.imgs = np.stack(imgs)
         self.voxel = tuple(float(x) for x in vs)
         if d is not None:
@@ -211,6 +373,13 @@ class Pipeline:
         return self
 
     def _synthetic(self):
+        """Return the demo movie, its voxel size and its ground truth.
+
+        Returns
+        -------
+        tuple
+            `(imgs, voxel_um, (labels, lineage))`.
+        """
         from .synthetic import synthetic_movie
 
         # 0.1 um voxels: the default rods are ~0.9 um wide, 2-4 um long
@@ -220,7 +389,17 @@ class Pipeline:
         return imgs, (0.1, 0.1, 0.1), (labs, lin)
 
     def segment(self):
-        """Segment every frame and clean the labels."""
+        """Segment every frame and clean the labels.
+
+        Runs `load` first if needed, segments with `segment.method` and
+        applies the hole filling, border, merge and size settings. Sets
+        `masks`.
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+        """
         from .labels import fill_holes, filter_by_size, merge_small
         from .labels import remove_border
         from .segment import get_segmenter, segment_stack
@@ -245,6 +424,18 @@ class Pipeline:
               if cs["max_cell_um3"] else None)
 
         def post(m):
+            """Clean the labels of one frame.
+
+            Parameters
+            ----------
+            m : np.ndarray
+                (Z)YX labels.
+
+            Returns
+            -------
+            np.ndarray
+                Cleaned labels.
+            """
             if cs["fill_holes"]:
                 m = fill_holes(m)
             if cs["remove_border"]:
@@ -261,7 +452,16 @@ class Pipeline:
         return self
 
     def register(self):
-        """Estimate drift and shift images and masks (if enabled)."""
+        """Estimate drift and shift images and masks (if enabled).
+
+        Does nothing but set `shifts` to zeros unless `register.enabled`.
+        Otherwise `imgs` and `masks` are shifted in place.
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+        """
         from .registration import apply_drift, estimate_drift
 
         cr = self.cfg["register"]
@@ -280,7 +480,17 @@ class Pipeline:
         return self
 
     def track(self):
-        """Track, then optionally clean divisions and gaps."""
+        """Track, then optionally clean divisions and gaps.
+
+        Tracks with `track.method`, then applies `clean_tracks` when the
+        `clean` section is set. A warning lists lineage problems found by
+        `validate_lineage`. Sets `lineage` and `tracked`.
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+        """
         from .track import clean_tracks, track, validate_lineage
 
         if self.masks is None:
@@ -316,7 +526,16 @@ class Pipeline:
         return self
 
     def analyse(self):
-        """Measurements, growth, cluster membership, motility."""
+        """Measure cells and tracks: growth, cluster membership, motility.
+
+        Sets `cells`, `tracks` and (when `analysis.link_um` is set)
+        `summary`.
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+        """
         from .cluster import add_cluster_and_motion, summary_per_frame
         from .growth import cell_cycles, instantaneous_growth
         from .measure import classify_shape, track_table
@@ -352,7 +571,16 @@ class Pipeline:
         return self
 
     def export(self):
-        """Write tables, TIFFs, CTC folder and TrackMate XML."""
+        """Write tables, TIFFs, CTC folder and TrackMate XML.
+
+        Files go to the output folder, according to the `output`
+        section. The configuration used is saved as `config_used.json`.
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+        """
         from .io import export_trackmate, save_tif, write_ctc
 
         co = self.cfg["output"]
@@ -377,7 +605,16 @@ class Pipeline:
         return self
 
     def score(self) -> dict | None:
-        """Scores against the synthetic ground truth (demo only)."""
+        """Score segmentation and tracking against the synthetic truth.
+
+        Only available for the demo movie (no `input.path`).
+
+        Returns
+        -------
+        dict or None
+            `seg_f1`, `seg_mean_iou`, `division_f1`, `n_tracks` and
+            `n_true_tracks`; None when there is no ground truth.
+        """
         if self._truth is None:
             return None
         from .evaluate import division_scores, seg_scores_stack
@@ -390,10 +627,45 @@ class Pipeline:
                 "n_true_tracks": len(lin)}
 
     def run(self):
-        """All steps."""
-        return self.load().segment().register().track().analyse().export()
+        """Run all steps: load, segment, register, track, analyse, export.
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+        """
+        names = ["Load", "Segment", "Register", "Track", "Analyse", "Export"]
+        steps = Steps(names)
+        for name in names:
+            steps(name)
+            getattr(self, name.lower())()
+        return self
 
 
 def run(config=None) -> Pipeline:
-    """Run the full pipeline; see :class:`Pipeline`."""
+    """Run the full pipeline.
+
+    Shortcut for `Pipeline(config).run()`.
+
+    Parameters
+    ----------
+    config : str or Path or dict or None, optional
+        Configuration file or partial dict (default None, all defaults).
+
+    Returns
+    -------
+    Pipeline
+        The pipeline, holding the results as attributes.
+
+    See Also
+    --------
+    Pipeline : Run the steps one by one.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> p = bttf.run({"output": {"dir": "demo"}})  # doctest: +SKIP
+    >>> len(p.lineage)  # doctest: +SKIP
+    31
+    """
     return Pipeline(config).run()
