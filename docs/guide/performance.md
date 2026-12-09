@@ -68,6 +68,34 @@ debug). `flow_cell_speeds(..., n_jobs=4)` sets it for one call.
 - Optical flow is CPU-only; it uses a closed-form solver about 2.5× faster
   than scikit-image's and gives the same result.
 
+### Omnipose in 3D
+
+A 3D frame runs the 2D network on every YX, ZY and ZX plane. Between
+network batches, Omnipose works on the CPU, and the GPU waits. A larger
+`batch_size` does not help: the network already keeps the GPU busy.
+What does help:
+
+- **Several frames at once.** While one frame is in a CPU step, another
+  uses the GPU. Two frames at once are about 1.6× faster and give the
+  same masks. `omnipose_jobs(shape)` picks the number from free GPU
+  memory (about 70 bytes per voxel and frame, at most 3), and the
+  pipeline uses it. Elsewhere, pass it to `segment_stack(..., n_jobs=)`.
+- **Built in:** `segment_omnipose` smooths the flows on all cores and
+  skips the coloured flow picture that Omnipose draws and we discard
+  (70 → 58 s per 102 × 714 × 649 frame, same masks).
+- **`bf16=True`** runs the network in bfloat16, about 10% faster. The
+  masks are nearly identical (mean IoU 0.998 on synthetic rods). Check
+  on your data before switching. float16 does not work: it finds no
+  cells.
+
+```python
+from bactothefuture.segment import get_segmenter, segment_stack
+from bactothefuture.segment.omnipose import omnipose_jobs
+
+seg = get_segmenter("omnipose", mask_threshold=3.0)
+masks = segment_stack(frames, seg, n_jobs=omnipose_jobs(frames.shape[1:]))
+```
+
 ## Windows
 
 - Worker processes start fresh on Windows (no `fork`): each loads numpy,

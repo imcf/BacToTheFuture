@@ -444,7 +444,12 @@ class Pipeline:
                 m = merge_small(m, mn)
             return filter_by_size(m, mn, mx)
 
-        self.masks = segment_stack(self.imgs, seg, post)
+        n_jobs = 1
+        if cs["method"] == "omnipose":  # several frames share the GPU
+            from .segment.omnipose import omnipose_jobs
+
+            n_jobs = omnipose_jobs(self.imgs.shape[1:])
+        self.masks = segment_stack(self.imgs, seg, post, n_jobs=n_jobs)
         if d is not None:
             import tifffile
 

@@ -35,6 +35,7 @@ Examples
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 import numpy as np
@@ -175,12 +176,12 @@ def segment(img: np.ndarray, method: str = "watershed",
 
 
 def segment_stack(imgs, segmenter: Callable | str = "watershed",
-                  postprocess: Callable | None = None,
+                  postprocess: Callable | None = None, n_jobs: int = 1,
                   **params) -> np.ndarray:
     """Segment every frame of a T(Z)YX stack.
 
-    Frames are read and segmented one at a time, so dask arrays are not
-    loaded whole. Labels are unique within a frame; they are not tracked
+    Frames are read and segmented `n_jobs` at a time, so dask arrays are
+    not loaded whole. Labels are unique within a frame; they are not tracked
     across frames.
 
     Parameters
@@ -193,6 +194,10 @@ def segment_stack(imgs, segmenter: Callable | str = "watershed",
     postprocess : callable or None, optional
         `fn(labels) -> labels` applied to every frame, e.g.
         `lambda m: filter_by_size(m, 500)` (default None).
+    n_jobs : int, optional
+        Frames segmented at once, in threads. Above 1 only for segmenters
+        that may run in parallel, e.g. Omnipose on a GPU with room for
+        several frames (see `omnipose.omnipose_jobs`) (default 1).
     **params
         Passed to `get_segmenter` when `segmenter` is a method name.
 
@@ -220,14 +225,38 @@ def segment_stack(imgs, segmenter: Callable | str = "watershed",
     out = None
     progress = Progress(segmenter if isinstance(segmenter, str)
                         else "segmentation", len(imgs))
-    for t in range(len(imgs)):
+
+    def one(t: int) -> np.ndarray:
+        """Read, segment and clean frame t.
+
+        Parameters
+        ----------
+        t : int
+            Frame index.
+
+        Returns
+        -------
+        np.ndarray
+            (Z)YX labels.
+        """
         m = seg(np.asarray(imgs[t]))
-        if postprocess is not None:
-            m = postprocess(m)
-        if out is None:
-            out = np.zeros((len(imgs), *m.shape), np.int32)
-        out[t] = m
-        progress(f"{len(np.unique(m)) - 1} objects")
+        return m if postprocess is None else postprocess(m)
+
+    n_jobs = max(1, n_jobs)
+    pool = ThreadPoolExecutor(n_jobs)
+    todo = [pool.submit(one, t) for t in range(min(n_jobs, len(imgs)))]
+    try:
+        for t in range(len(imgs)):
+            if t + n_jobs < len(imgs):  # keep n_jobs frames in flight
+                todo.append(pool.submit(one, t + n_jobs))
+            m = todo[t].result()
+            todo[t] = None
+            if out is None:
+                out = np.zeros((len(imgs), *m.shape), np.int32)
+            out[t] = m
+            progress(f"{len(np.unique(m)) - 1} objects")
+    finally:
+        pool.shutdown(cancel_futures=True)
     return out
 
 
