@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ._utils import cache_dir, log, um_to_voxels
+from ._utils import Progress, Steps, cache_dir, log, um_to_voxels
 
 DEFAULTS: dict = {
     "input": {
@@ -350,6 +350,7 @@ class Pipeline:
             "deconv_sigma_um")}
         steps["denoise_um"] = cp["denoise_um"] or 0
         imgs, lim = [], None
+        progress = Progress("load", len(idx))
         for t in idx:
             v = np.asarray(data[t][crop], np.float32)
             if cp["iso_um"]:
@@ -361,7 +362,7 @@ class Pipeline:
                 lim = lim or norm_limits(v, *cp["normalize"])
                 v = apply_norm(v, *lim)
             imgs.append(v)
-            log.info("loaded frame %d %s", t, v.shape)
+            progress(f"{v.shape}")
         self.imgs = np.stack(imgs)
         self.voxel = tuple(float(x) for x in vs)
         if d is not None:
@@ -633,7 +634,12 @@ class Pipeline:
         Pipeline
             `self`.
         """
-        return self.load().segment().register().track().analyse().export()
+        names = ["Load", "Segment", "Register", "Track", "Analyse", "Export"]
+        steps = Steps(names)
+        for name in names:
+            steps(name)
+            getattr(self, name.lower())()
+        return self
 
 
 def run(config=None) -> Pipeline:

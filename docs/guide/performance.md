@@ -11,10 +11,29 @@
 | LAP tracking, growth, motility tables | one core (fast) |
 
 Per-frame steps start one worker process per CPU core and log their
-progress (`bttf.enable_logging()`, on by default in the `bttf` command):
+progress (`bttf.enable_logging()`, on by default in the `bttf` command).
+`Pipeline.run` also numbers its steps. The per-frame log lines of
+Omnipose and Trackastra are hidden (`bttf.quiet_others`), so the
+output stays short:
 
 ```text
-bactothefuture: optical flow (frame pairs): 40/100, 12 s
+bttf: [step 2/6] Segment (3 s so far)
+bttf: omnipose: frame 3/40 (69 objects), 5.3 s each, ~3.3 min left
+bttf: optical flow: frame pair 40/99, 0.4 s each, ~24 s left
+```
+
+The same helpers work in your own scripts and notebooks:
+
+```python
+import bactothefuture as bttf
+
+bttf.enable_logging()
+step = bttf.Steps(["Segment", "Track"])
+step("Segment")
+progress = bttf.Progress("my segmentation", len(frames))
+for frame in frames:
+    ...
+    progress(f"{n} cells")
 ```
 
 ## Limiting CPUs and memory

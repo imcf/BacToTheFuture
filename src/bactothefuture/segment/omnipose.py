@@ -17,7 +17,7 @@ from contextlib import contextmanager
 
 import numpy as np
 
-from .._utils import require
+from .._utils import quiet_others, require
 
 
 @contextmanager
@@ -99,10 +99,12 @@ def load_omnipose(model_type: str = "bact_fluor_omni", gpu: bool = True,
     >>> from bactothefuture.segment.omnipose import load_omnipose
     >>> model = load_omnipose("bact_phase_omni")  # doctest: +SKIP
     """
-    models = require("cellpose_omni.models")
-    if pretrained_model:
-        return models.CellposeModel(gpu=gpu, pretrained_model=pretrained_model)
-    return models.CellposeModel(gpu=gpu, model_type=model_type)
+    models = require("cellpose_omni.models")  # before quieting (see there)
+    with quiet_others():
+        if pretrained_model:
+            return models.CellposeModel(gpu=gpu,
+                                        pretrained_model=pretrained_model)
+        return models.CellposeModel(gpu=gpu, model_type=model_type)
 
 
 def segment_omnipose(model, img: np.ndarray, mask_threshold: float = 0.0,
@@ -163,6 +165,7 @@ def segment_omnipose(model, img: np.ndarray, mask_threshold: float = 0.0,
     if do_3D:
         kw.update(z_axis=0, do_3D=True)
     kw.update(kwargs)
-    with _masks_device(masks_device):
+    # Omnipose logs every plane and progress tick: keep only errors
+    with _masks_device(masks_device), quiet_others():
         masks, *_ = model.eval(img, **kw)
     return np.asarray(masks).astype(np.int32)

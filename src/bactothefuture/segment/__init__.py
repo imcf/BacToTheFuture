@@ -39,7 +39,7 @@ from typing import Callable
 
 import numpy as np
 
-from .._utils import log
+from .._utils import Progress
 from .classical import (foreground, segment_spots, segment_threshold,
                         segment_watershed)
 
@@ -218,6 +218,8 @@ def segment_stack(imgs, segmenter: Callable | str = "watershed",
     seg = get_segmenter(segmenter, **params) if isinstance(
         segmenter, str) else segmenter
     out = None
+    progress = Progress(segmenter if isinstance(segmenter, str)
+                        else "segmentation", len(imgs))
     for t in range(len(imgs)):
         m = seg(np.asarray(imgs[t]))
         if postprocess is not None:
@@ -225,7 +227,7 @@ def segment_stack(imgs, segmenter: Callable | str = "watershed",
         if out is None:
             out = np.zeros((len(imgs), *m.shape), np.int32)
         out[t] = m
-        log.info("frame %d: %d objects", t, len(np.unique(m)) - 1)
+        progress(f"{len(np.unique(m)) - 1} objects")
     return out
 
 

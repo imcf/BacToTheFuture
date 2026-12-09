@@ -44,7 +44,8 @@ Contents:
 
 __version__ = "0.1.0"
 
-from ._utils import (cache_dir, enable_logging, um_to_voxels,  # noqa: E402
+from ._utils import (Progress, Steps, cache_dir,  # noqa: E402
+                     enable_logging, quiet_others, um_to_voxels,
                      voxel_volume)
 from .cluster import (add_cluster_and_motion, cluster_labels,  # noqa: E402
                       cluster_footprint, cluster_membership,
@@ -105,5 +106,5 @@ __all__ = [
     "division_scores", "track_scores",
     "export_crops",
     "synthetic_cells", "synthetic_rods", "synthetic_movie",
-    "cache_dir", "enable_logging",
+    "cache_dir", "enable_logging", "Progress", "Steps", "quiet_others",
 ]

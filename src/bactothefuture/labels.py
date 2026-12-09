@@ -608,7 +608,7 @@ def merge_fragments(labels: np.ndarray, img: np.ndarray, voxel_um=1.0,
     for root, grp in members.items():
         lut[grp] = root
     n = sum(len(g) - 1 for g in members.values())
-    log.info("merge_fragments: %d merges", n)
+    log.debug("merge_fragments: %d merges", n)
     return lut[m]
 
 
@@ -664,7 +664,7 @@ def split_by_cores(labels: np.ndarray, cores: np.ndarray,
     lone = (m > 0) & ~has[m]
     seeds[lone] = m[lone] + int(cores.max())
     out = watershed(-np.asarray(img, np.float32), seeds, mask=m > 0)
-    log.info("split_by_cores: %d -> %d objects",
+    log.debug("split_by_cores: %d -> %d objects",
              len(np.unique(m)) - 1, len(np.unique(out)) - 1)
     return out.astype(np.int32)
 

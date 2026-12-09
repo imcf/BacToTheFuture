@@ -15,7 +15,7 @@ import warnings
 
 import numpy as np
 
-from .._utils import log, n_cpus, require
+from .._utils import Progress, log, n_cpus, quiet_others, require
 from ..labels import filter_by_size
 
 
@@ -116,12 +116,16 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
             Trackastra `(graph, tracked)`.
         """
         p = model_name
-        model = (model_mod.Trackastra.from_folder(p, device=dev)
-                 if "/" in p or "\\" in p
-                 else model_mod.Trackastra.from_pretrained(p, device=dev))
-        # n_workers: feature extraction (regionprops per frame) on all CPUs
-        return model.track(imgs, masks, mode=mode, batch_size=bs,
-                           max_distance=max_distance, n_workers=n_cpus())
+        # Trackastra logs and prints at every step: keep its errors only,
+        # and turn its progress bars into bactothefuture progress lines
+        with quiet_others():
+            model = (model_mod.Trackastra.from_folder(p, device=dev)
+                     if "/" in p or "\\" in p
+                     else model_mod.Trackastra.from_pretrained(p, device=dev))
+            # n_workers: feature extraction (regionprops per frame), all CPUs
+            return model.track(imgs, masks, mode=mode, batch_size=bs,
+                               max_distance=max_distance, n_workers=n_cpus(),
+                               progbar_class=_progress_bar)
 
     try:
         graph, tracked = run(device, batch_size)
@@ -131,8 +135,37 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
         warnings.warn(f"Trackastra failed on {device} ({e}); rerunning on "
                       "CPU. Restart the kernel before using the GPU again.")
         graph, tracked = run("cpu", 1)
-    lin, tracked = graph_to_ctc(graph, tracked)
+    with quiet_others():  # its tqdm bar
+        lin, tracked = graph_to_ctc(graph, tracked)
     return _keep_unlinked(lin, np.asarray(tracked, np.int32), masks)
+
+
+def _progress_bar(iterable, total=None, desc="", **kwargs):
+    """Stand-in for Trackastra's tqdm bars: bactothefuture progress lines.
+
+    Parameters
+    ----------
+    iterable : iterable
+        What Trackastra loops over.
+    total : int or None, optional
+        Number of items; None = `len(iterable)` (default None).
+    desc : str, optional
+        Trackastra's description, e.g. "Computing associations"
+        (default "").
+    **kwargs
+        Other tqdm options, ignored.
+
+    Yields
+    ------
+    object
+        The items of `iterable`.
+    """
+    n = len(iterable) if total is None else total
+    unit = "frame" if "feature" in desc.lower() else "window"
+    progress = Progress(f"Trackastra, {desc.lower() or 'tracking'}", n, unit)
+    for x in iterable:
+        yield x
+        progress()
 
 
 def _keep_unlinked(lin, tracked: np.ndarray, masks: np.ndarray):

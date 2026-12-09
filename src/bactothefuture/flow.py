@@ -14,12 +14,8 @@ Contents:
 
 from __future__ import annotations
 
-import os
-import time
 from functools import partial
 from itertools import combinations_with_replacement
-from concurrent.futures import (ALL_COMPLETED, FIRST_COMPLETED,
-                                ProcessPoolExecutor, wait)
 
 import numpy as np
 import pandas as pd
@@ -282,7 +278,7 @@ def flow_cell_speeds(imgs: np.ndarray, masks: np.ndarray, voxel_um,
     res = pmap(_frame_pair, n, lambda t: (
         np.asarray(imgs[t])[sl], np.asarray(imgs[t + 1])[sl],
         np.asarray(masks[t]), d, voxel_um, link_um, method, kw),
-        n_jobs, "optical flow (frame pairs)")
+        n_jobs, "optical flow", "frame pair")
     rows = []
     for t in range(n):
         if res[t] is None:

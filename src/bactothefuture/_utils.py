@@ -347,13 +347,232 @@ def relabel_lut(labels: np.ndarray, mapping: dict) -> np.ndarray:
 def enable_logging(level: int = logging.INFO) -> None:
     """Print bactothefuture progress messages (off by default).
 
+    The messages get their own handler on standard output, short and
+    unformatted (`bttf: Omnipose: frame 3/100, ...`), and do not go
+    through the root logger: other packages that reconfigure it (Omnipose
+    replaces its handlers with a coloured one) cannot change or duplicate
+    them. Calling it again only changes the level.
+
     Parameters
     ----------
     level : int, optional
-        Standard `logging` level (default `logging.INFO`).
+        Standard `logging` level (default `logging.INFO`); use
+        `logging.DEBUG` for per-frame details.
+
+    Examples
+    --------
+    >>> import logging
+    >>> import bactothefuture as bttf
+    >>> bttf.enable_logging()
+    >>> bttf.enable_logging(logging.WARNING)  # quiet again
     """
-    logging.basicConfig(format="%(name)s: %(message)s")
+    import sys
+
+    if not any(getattr(h, "_bttf", False) for h in log.handlers):
+        h = logging.StreamHandler(sys.stdout)
+        h.setFormatter(logging.Formatter("bttf: %(message)s"))
+        h._bttf = True
+        log.addHandler(h)
+    log.propagate = False
     log.setLevel(level)
+
+
+def _duration(s: float) -> str:
+    """Format a duration in seconds for humans.
+
+    Parameters
+    ----------
+    s : float
+        Duration in seconds.
+
+    Returns
+    -------
+    str
+        For example `"42 s"`, `"3.5 min"` or `"1.2 h"`.
+    """
+    if s < 90:
+        return f"{s:.0f} s"
+    if s < 5400:
+        return f"{s / 60:.1f} min"
+    return f"{s / 3600:.1f} h"
+
+
+class Progress:
+    """Progress messages for a loop: done / total, time per item, time left.
+
+    Call the object once per finished item. A line is logged every `every`
+    items and for the last one, for example::
+
+        Omnipose: frame 12/100 (789 cells), 11.7 s each, ~17.2 min left
+        Omnipose: 100/100 frames done in 19.5 min
+
+    Messages go to the `bactothefuture` logger (see `enable_logging`).
+
+    Parameters
+    ----------
+    what : str
+        Name of the step, e.g. `"Omnipose"`.
+    n : int
+        Number of items.
+    unit : str, optional
+        Name of one item (default `"frame"`).
+    every : int or None, optional
+        Log every this many items; None = about every 5% (default None).
+
+    Examples
+    --------
+    >>> import logging
+    >>> import bactothefuture as bttf
+    >>> p = bttf.Progress("demo", 3)
+    >>> for k in range(3):
+    ...     p(f"item {k}")
+    >>> p.k
+    3
+    """
+
+    def __init__(self, what: str, n: int, unit: str = "frame",
+                 every: int | None = None):
+        """Start the clock.
+
+        Parameters
+        ----------
+        what : str
+            Name of the step.
+        n : int
+            Number of items.
+        unit : str, optional
+            Name of one item (default `"frame"`).
+        every : int or None, optional
+            Log every this many items; None = about every 5% (default
+            None).
+        """
+        self.what, self.n, self.unit = what, int(n), unit
+        self.every = every or max(1, self.n // 20)
+        self.k, self.t0 = 0, time.time()
+
+    def __call__(self, detail: str = "") -> None:
+        """Count one finished item and log progress when due.
+
+        Parameters
+        ----------
+        detail : str, optional
+            Shown in brackets after the count, e.g. `"789 cells"`
+            (default "").
+        """
+        self.k += 1
+        dt = time.time() - self.t0
+        if self.k >= self.n:
+            log.info("%s: %d/%d %ss done in %s", self.what, self.k, self.n,
+                     self.unit, _duration(dt))
+        elif self.k % self.every == 0:
+            each = dt / self.k
+            log.info("%s: %s %d/%d%s, %s each, ~%s left", self.what,
+                     self.unit, self.k, self.n,
+                     f" ({detail})" if detail else "",
+                     f"{each:.1f} s" if each < 90 else _duration(each),
+                     _duration(each * (self.n - self.k)))
+
+
+class Steps:
+    """Announce the steps of a long run: `[step 3/8] Tracking`.
+
+    Parameters
+    ----------
+    names : sequence of str
+        Every step, in order.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> steps = bttf.Steps(["Load", "Segment", "Track"])
+    >>> steps("Segment")
+    >>> steps.i
+    2
+    """
+
+    def __init__(self, names):
+        """Start the clock.
+
+        Parameters
+        ----------
+        names : sequence of str
+            Every step, in order.
+        """
+        self.names, self.i, self.t0 = list(names), 0, time.time()
+
+    def __call__(self, name: str) -> None:
+        """Log the start of step `name` with the time spent so far.
+
+        Parameters
+        ----------
+        name : str
+            One of `names`; another name is announced without a number.
+        """
+        n = len(self.names)
+        self.i = self.names.index(name) + 1 if name in self.names else 0
+        num = f"step {self.i}/{n}" if self.i else "step"
+        log.info("[%s] %s (%s so far)", num, name,
+                 _duration(time.time() - self.t0))
+
+
+class quiet_others:
+    """Silence other packages' log messages and prints for a block.
+
+    Deep-learning packages (Omnipose, Trackastra, ...) log every plane
+    and progress-bar tick at INFO level, print, and draw tqdm bars.
+    Inside the block, the root logger and its handlers only pass errors
+    and standard output and error are discarded (exceptions still
+    propagate); bactothefuture's own messages (see `enable_logging`) use
+    their own handler and still show. Import the package before entering
+    the block: Omnipose replaces the root handlers when it is imported.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> with bttf.quiet_others():
+    ...     print("hidden")
+    """
+
+    def __enter__(self):
+        """Raise the root logger's levels, discard standard output / error.
+
+        Returns
+        -------
+        quiet_others
+            This object.
+        """
+        import contextlib
+
+        root = logging.getLogger()
+        self._levels = [(x, x.level) for x in (root, *root.handlers)]
+        for x, _ in self._levels:
+            x.setLevel(logging.ERROR)
+        self._null = open(os.devnull, "w")
+        self._redirects = [contextlib.redirect_stdout(self._null),
+                           contextlib.redirect_stderr(self._null)]
+        for r in self._redirects:
+            r.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        """Restore the levels, standard output and error.
+
+        Parameters
+        ----------
+        *exc
+            Exception type, value and traceback, if any.
+
+        Returns
+        -------
+        bool
+            False: exceptions are not swallowed.
+        """
+        for r in reversed(self._redirects):
+            r.__exit__(*exc)
+        self._null.close()
+        for x, level in self._levels:
+            x.setLevel(level)
+        return False
 
 
 def n_cpus() -> int:
@@ -378,7 +597,7 @@ def n_cpus() -> int:
 
 
 def pmap(fn, n: int, args, n_jobs: int | None = None,
-         what: str = "frames") -> list:
+         what: str = "frames", unit: str = "frame") -> list:
     """Run `fn` for every task `t` on all CPUs, with progress messages.
 
     Equivalent to `[fn(*args(t)) for t in range(n)]`. Each task runs in a
@@ -400,6 +619,8 @@ def pmap(fn, n: int, args, n_jobs: int | None = None,
         CPUs; 1 = no workers, run in this process (default None).
     what : str, optional
         Step name for the progress messages (default "frames").
+    unit : str, optional
+        Name of one task in the progress messages (default "frame").
 
     Returns
     -------
@@ -416,10 +637,10 @@ def pmap(fn, n: int, args, n_jobs: int | None = None,
                                     wait)
 
     n_jobs = max(1, min(n_jobs or n_cpus(), n, 61))
-    res, t0 = [None] * n, time.time()
-    step = max(1, n // 20)
+    res = [None] * n
+    progress = Progress(what, n, unit)
 
-    def done(t, r, k):
+    def done(t, r):
         """Store the result of task `t` and log progress.
 
         Parameters
@@ -428,24 +649,20 @@ def pmap(fn, n: int, args, n_jobs: int | None = None,
             Task index.
         r : object
             Result of task `t`.
-        k : int
-            Number of tasks finished so far.
         """
         res[t] = r
-        if k % step == 0 or k == n:
-            log.info("%s: %d/%d, %.0f s", what, k, n, time.time() - t0)
+        progress()
 
     if n_jobs == 1:
         for t in range(n):
-            done(t, fn(*args(t)), t + 1)
+            done(t, fn(*args(t)))
         return res
     with ProcessPoolExecutor(n_jobs) as ex:
-        pending, k = {}, 0
+        pending = {}
         for t in range(n):
             pending[ex.submit(fn, *args(t))] = t
             while pending and (len(pending) >= n_jobs or t == n - 1):
                 finished, _ = wait(pending, return_when=FIRST_COMPLETED)
                 for f in finished:
-                    k += 1
-                    done(pending.pop(f), f.result(), k)
+                    done(pending.pop(f), f.result())
     return res
