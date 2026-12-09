@@ -1,6 +1,11 @@
 """Trackastra: pretrained transformer that links masks over time.
 
-Install with ``pip install 'bactothefuture[trackastra]'``.
+Wraps the Trackastra model: given images and per-frame masks, it predicts
+links between cells (with divisions) on the GPU, falling back to the CPU
+if needed. Objects the model leaves out are added back as one-frame
+tracks.
+
+Install with `pip install 'bactothefuture[trackastra]'`.
 """
 
 from __future__ import annotations
@@ -10,7 +15,7 @@ import warnings
 
 import numpy as np
 
-from .._utils import log, require
+from .._utils import log, n_cpus, require
 from ..labels import filter_by_size
 
 
@@ -21,27 +26,62 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
                      fallback_cpu: bool = True):
     """Link masks over time with a pretrained Trackastra model.
 
-    Parameters:
-        imgs (np.ndarray): T(Z)YX images.
-        masks (np.ndarray): T(Z)YX labels (unique per frame). Not modified;
-            filtered on a copy when ``min_voxels`` is set.
-        mode (str): "greedy" (allows divisions), "greedy_nodiv" or "ilp".
-        model_name (str): "ctc" (2D and 3D) or "general_2d", or a path.
-        device (str): "cuda", "mps" or "cpu".
-        batch_size (int): Time windows per GPU call. Larger batches can
-            exceed the ~2 s Windows display watchdog (TDR) on dense frames:
-            "CUDA error: the launch timed out".
-        min_voxels (int): Drop objects smaller than this first (0 = keep
-            all). Fragments add tokens to the transformer at quadratic
-            cost and break tracks.
-        max_distance (float): Largest centroid displacement between two
-            frames that may be linked, in **voxels** (Trackastra's default
-            256 is 25 um at 0.1 um voxels: set it from the real motion).
-        fallback_cpu (bool): Rerun on the CPU if the GPU fails.
+    Needs the optional `trackastra` and `torch` packages and, for
+    reasonable speed, a GPU. Before running on CUDA, cached GPU memory is
+    released. If the GPU run fails with a `RuntimeError` and
+    `fallback_cpu` is set, a warning is issued and tracking is rerun on
+    the CPU with batch size 1. Objects without any candidate link are
+    kept as one-frame tracks instead of vanishing from the output.
 
-    Returns:
-        tuple: (lineage DataFrame [label, t1, t2, parent], T(Z)YX masks
-        labelled by track id).
+    Parameters
+    ----------
+    imgs : np.ndarray
+        T(Z)YX images.
+    masks : np.ndarray
+        T(Z)YX labels, unique per frame. Not modified; filtered on a
+        copy when `min_voxels` is set.
+    mode : str, optional
+        `"greedy"` (allows divisions), `"greedy_nodiv"` or `"ilp"`
+        (default `"greedy"`).
+    model_name : str, optional
+        `"ctc"` (2D and 3D), `"general_2d"`, or a path to a model folder
+        (default `"ctc"`).
+    device : str, optional
+        `"cuda"`, `"mps"` or `"cpu"` (default `"cuda"`).
+    batch_size : int, optional
+        Time windows per GPU call (default 1). Larger batches can exceed
+        the ~2 s Windows display watchdog (TDR) on dense frames: "CUDA
+        error: the launch timed out".
+    min_voxels : int, optional
+        Drop objects smaller than this many voxels first (default 0,
+        keep all). Fragments add tokens to the transformer at quadratic
+        cost and break tracks.
+    max_distance : float, optional
+        Largest centroid displacement between two frames that may be
+        linked, in **voxels** (default 256, which is 25 um at 0.1 um
+        voxels: set it from the real motion).
+    fallback_cpu : bool, optional
+        Rerun on the CPU if the GPU fails (default True).
+
+    Returns
+    -------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    tracked : np.ndarray
+        T(Z)YX int32 masks labelled by track id.
+
+    See Also
+    --------
+    track_lap : CPU tracker without extra dependencies.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> imgs, masks, truth = bttf.synthetic_movie(
+    ...     n_t=4, shape=(64, 64), n=1, growth=0.4)  # doctest: +SKIP
+    >>> from bactothefuture.track.trackastra import track_trackastra
+    >>> lineage, tracked = track_trackastra(
+    ...     imgs, masks, device="cpu")  # doctest: +SKIP
     """
     torch = require("torch")
     model_mod = require("trackastra.model")
@@ -61,12 +101,27 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
         masks = filter_by_size(masks, min_voxels, stack=True)
 
     def run(dev, bs):
+        """Track on device `dev` with batch size `bs`.
+
+        Parameters
+        ----------
+        dev : str
+            Torch device.
+        bs : int
+            Batch size.
+
+        Returns
+        -------
+        tuple
+            Trackastra `(graph, tracked)`.
+        """
         p = model_name
         model = (model_mod.Trackastra.from_folder(p, device=dev)
                  if "/" in p or "\\" in p
                  else model_mod.Trackastra.from_pretrained(p, device=dev))
+        # n_workers: feature extraction (regionprops per frame) on all CPUs
         return model.track(imgs, masks, mode=mode, batch_size=bs,
-                           max_distance=max_distance)
+                           max_distance=max_distance, n_workers=n_cpus())
 
     try:
         graph, tracked = run(device, batch_size)
@@ -84,8 +139,22 @@ def _keep_unlinked(lin, tracked: np.ndarray, masks: np.ndarray):
     """Add objects Trackastra dropped back as one-frame tracks.
 
     Trackastra leaves out every object without a candidate link (e.g. one
-    that moved more than ``max_distance``), so it would vanish from the
+    that moved more than `max_distance`), so it would vanish from the
     output instead of starting / ending a track.
+
+    Parameters
+    ----------
+    lin : pd.DataFrame
+        Lineage returned by Trackastra.
+    tracked : np.ndarray
+        Track-labelled masks; relabelled in place.
+    masks : np.ndarray
+        Input per-frame labels, used to find the dropped objects.
+
+    Returns
+    -------
+    tuple
+        `(lineage, tracked)` including the one-frame tracks.
     """
     import pandas as pd
 

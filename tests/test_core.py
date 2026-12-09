@@ -444,6 +444,16 @@ def test_flow_speeds():
     assert abs(df.speed_um_min.median() - 0.2) < 0.06
     assert df.vx.median() > 0.14
     assert df.speed_rel_um_min.median() < 0.06
+    one = b.flow_cell_speeds(imgs, masks, 0.1, 60.0, link_um=5.0,
+                             downsample=1, radius=5, n_jobs=1)
+    pd.testing.assert_frame_equal(df, one)  # workers = same result
+    from skimage.registration import optical_flow_ilk
+    a, c = imgs[0].astype(np.float32), imgs[1].astype(np.float32)
+    assert np.allclose(b.flow.optical_flow(a, c, radius=5),  # fast solver
+                       optical_flow_ilk(a, c, radius=5), atol=1e-3)
+    empty = b.flow_cell_speeds(imgs, np.zeros_like(masks), 0.1, 60.0,
+                               n_jobs=1)
+    assert empty.empty and "speed_rel_um_min" in empty
 
 
 # -- evaluation, io ----------------------------------------------------------
