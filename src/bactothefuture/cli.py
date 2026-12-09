@@ -16,11 +16,11 @@ Add `-q` before the subcommand to silence progress messages and
 Examples
 --------
 >>> from bactothefuture.cli import main
->>> try:
+>>> try:  # doctest: +ELLIPSIS
 ...     main(["--version"])
 ... except SystemExit as e:
 ...     print(e.code)
-BacToTheFuture 0.1.0 - Where we're going, we don't need ground truth.
+BacToTheFuture ... - Where we're going, we don't need ground truth.
 0
 """
 
