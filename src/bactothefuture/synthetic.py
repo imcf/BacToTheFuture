@@ -1,8 +1,17 @@
 """Synthetic bacteria: single frames and growing, dividing movies.
 
-Every cell is a capsule (a segment of length ``length`` swept by a ball of
-``radius``): ``length = 0`` gives a coccus, a long one a filament. Works in
-2D and 3D. Used for tests, demos and sanity checks of a pipeline.
+Every cell is a capsule (a segment of length `length` swept by a ball
+of `radius`): `length = 0` gives a coccus, a long one a filament. Works
+in 2D and 3D. Used for tests, demos and sanity checks of a pipeline.
+
+Contents:
+
+- `synthetic_cells`, `synthetic_rods`: one frame of non-overlapping
+  cells with its labels.
+- `synthetic_movie`: growing, dividing, moving cells with ground-truth
+  tracks and lineage.
+- `draw_capsule`, `render`: building blocks (rasterise a capsule, fake
+  a fluorescence image).
 """
 
 from __future__ import annotations
@@ -22,19 +31,43 @@ SHAPES = {  # radius, length (voxels) of a "typical" cell of each kind
 
 def draw_capsule(labels: np.ndarray, center, direction, length: float,
                  radius: float, value: int, overwrite: bool = True) -> int:
-    """Rasterise one capsule into ``labels`` (in place).
+    """Rasterise one capsule into a label array, in place.
 
-    Parameters:
-        labels (np.ndarray): 2D or 3D label array.
-        center (array-like): Capsule centre, voxel coordinates.
-        direction (array-like): Axis direction (normalised internally).
-        length (float): Length of the straight part (0 = sphere).
-        radius (float): Radius (voxels).
-        value (int): Label to write.
-        overwrite (bool): Overwrite other labels (else only background).
+    Parameters
+    ----------
+    labels : np.ndarray
+        2D or 3D label array, modified in place.
+    center : array-like
+        Capsule centre, in voxel coordinates.
+    direction : array-like
+        Axis direction (normalised internally).
+    length : float
+        Length of the straight part, in voxels (0 = sphere).
+    radius : float
+        Radius, in voxels.
+    value : int
+        Label to write.
+    overwrite : bool, optional
+        Overwrite other labels; otherwise only background is written
+        (default True).
 
-    Returns:
-        int: Number of voxels written.
+    Returns
+    -------
+    int
+        Number of voxels written.
+
+    See Also
+    --------
+    synthetic_cells : Many capsules in one image.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.synthetic import draw_capsule
+    >>> lab = np.zeros((20, 20), np.uint16)
+    >>> n = draw_capsule(lab, (10, 10), (0, 1), 6, 2, value=3)
+    >>> n == int((lab == 3).sum()) and n > 0
+    True
     """
     c = np.asarray(center, float)
     d = np.asarray(direction, float)
@@ -58,16 +91,37 @@ def draw_capsule(labels: np.ndarray, center, direction, length: float,
 
 def render(labels: np.ndarray, noise: float = 0.05, blur=(1.5, 1, 1),
            seed: int = 0) -> np.ndarray:
-    """Fake fluorescence image of a label array (float32 in [0, 1]).
+    """Make a fake fluorescence image of a label array.
 
-    Parameters:
-        labels (np.ndarray): 2D or 3D labels.
-        noise (float): Gaussian noise sigma.
-        blur (tuple): Gaussian blur per axis (last ``ndim`` entries used).
-        seed (int): Random seed.
+    The foreground is blurred, noise is added and the result is rescaled to
+    [0, 1].
 
-    Returns:
-        np.ndarray: Image.
+    Parameters
+    ----------
+    labels : np.ndarray
+        2D or 3D labels.
+    noise : float, optional
+        Gaussian noise sigma, before rescaling (default 0.05).
+    blur : tuple of float, optional
+        Gaussian blur sigma per axis, in voxels; the last `labels.ndim`
+        entries are used (default (1.5, 1, 1)).
+    seed : int, optional
+        Random seed (default 0).
+
+    Returns
+    -------
+    np.ndarray
+        Image, float32 in [0, 1], same shape as `labels`.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.synthetic import render
+    >>> lab = np.zeros((16, 16), int)
+    >>> lab[4:8, 4:8] = 1
+    >>> img = render(lab)
+    >>> img.shape, img.dtype.name, float(img.max())
+    ((16, 16), 'float32', 1.0)
     """
     rng = np.random.default_rng(seed)
     blur = tuple(blur)[-labels.ndim:]
@@ -78,7 +132,23 @@ def render(labels: np.ndarray, noise: float = 0.05, blur=(1.5, 1, 1),
 
 
 def _random_direction(rng, ndim: int, flat: float = 0.4) -> np.ndarray:
-    """Random unit vector; in 3D mostly in-plane (z damped by ``flat``)."""
+    """Return a random unit vector, flattened in z in 3D.
+
+    Parameters
+    ----------
+    rng : np.random.Generator
+        Random generator.
+    ndim : int
+        Number of dimensions (2 or 3).
+    flat : float, optional
+        Factor applied to the z component in 3D, so cells lie mostly
+        in-plane (default 0.4).
+
+    Returns
+    -------
+    np.ndarray
+        Unit vector of length `ndim`.
+    """
     d = rng.normal(size=ndim)
     if ndim == 3:
         d[0] *= flat
@@ -88,20 +158,49 @@ def _random_direction(rng, ndim: int, flat: float = 0.4) -> np.ndarray:
 def synthetic_cells(shape=(48, 128, 128), n: int = 60, kind: str = "rod",
                     radius: float | None = None, length: float | None = None,
                     shift=None, seed: int = 0, noise: float = 0.05):
-    """Image of randomly placed, non-overlapping bacteria.
+    """Make an image of randomly placed, non-overlapping bacteria.
 
-    Parameters:
-        shape (tuple): (Z,) Y, X in voxels; 2D or 3D.
-        n (int): Number of cells to try to place.
-        kind (str): "rod", "coccus", "filament" or "mixed".
-        radius, length (float | None): Override the size of ``kind``.
-        shift (array-like | None): Offset added to every cell (fake motion
-            between frames).
-        seed (int): Random seed.
-        noise (float): Image noise sigma.
+    Cells are drawn one by one at random positions and orientations and
+    rejected when they would touch an earlier one, so fewer than `n` cells
+    may be placed in a crowded volume.
 
-    Returns:
-        tuple: (image float32 in [0, 1], labels uint16).
+    Parameters
+    ----------
+    shape : tuple of int, optional
+        (Z,) Y, X in voxels; 2D or 3D (default (48, 128, 128)).
+    n : int, optional
+        Number of cells to try to place (default 60).
+    kind : str, optional
+        "rod", "coccus", "filament" or "mixed" (default "rod").
+    radius : float or None, optional
+        Override the radius of `kind`, in voxels (default None).
+    length : float or None, optional
+        Override the length of `kind`, in voxels (default None).
+    shift : array-like or None, optional
+        Offset added to every cell, in voxels (fake motion between frames;
+        default None).
+    seed : int, optional
+        Random seed (default 0).
+    noise : float, optional
+        Image noise sigma (default 0.05).
+
+    Returns
+    -------
+    image : np.ndarray
+        Image, float32 in [0, 1].
+    labels : np.ndarray
+        Labels, uint16, 0 = background.
+
+    See Also
+    --------
+    synthetic_movie : Growing, dividing cells over time.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> img, labs = bttf.synthetic_cells((32, 32), n=3, kind="coccus")
+    >>> img.shape, labs.dtype.name, int(labs.max())
+    ((32, 32), 'uint16', 3)
     """
     rng = np.random.default_rng(seed)
     ndim = len(shape)
@@ -134,13 +233,52 @@ def synthetic_cells(shape=(48, 128, 128), n: int = 60, kind: str = "rod",
 def synthetic_rods(shape=(48, 128, 128), n: int = 60, radius: float = 4.5,
                    length: float = 18.0, shift=(0.0, 0.0, 0.0),
                    seed: int = 0):
-    """Rod-shaped cells; see :func:`synthetic_cells`."""
+    """Make rod-shaped cells; thin wrapper around `synthetic_cells`.
+
+    Kept under its original name for the first notebook.
+
+    Parameters
+    ----------
+    shape : tuple of int, optional
+        (Z,) Y, X in voxels (default (48, 128, 128)).
+    n : int, optional
+        Number of cells to try to place (default 60).
+    radius : float, optional
+        Rod radius, in voxels (default 4.5).
+    length : float, optional
+        Length of the straight part, in voxels (default 18.0).
+    shift : array-like, optional
+        Offset added to every cell, in voxels; the last `len(shape)`
+        entries are used (default (0.0, 0.0, 0.0)).
+    seed : int, optional
+        Random seed (default 0).
+
+    Returns
+    -------
+    image : np.ndarray
+        Image, float32 in [0, 1].
+    labels : np.ndarray
+        Labels, uint16, 0 = background.
+
+    See Also
+    --------
+    synthetic_cells : The general version.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> img, labs = bttf.synthetic_rods((32, 32), n=2, radius=3, length=8)
+    >>> img.shape, int(labs.max())
+    ((32, 32), 2)
+    """
     return synthetic_cells(shape, n, "rod", radius, length,
                            shift[-len(shape):], seed)
 
 
 @dataclass
 class _Cell:
+    """State of one cell of `synthetic_movie` (one track)."""
+
     track_id: int
     center: np.ndarray
     direction: np.ndarray
@@ -156,31 +294,60 @@ def synthetic_movie(n_t: int = 8, shape=(32, 96, 96), n: int = 6,
                     kind: str = "rod", growth: float = 0.15,
                     drift=None, jitter: float = 0.5, seed: int = 0,
                     noise: float = 0.05):
-    """Growing, dividing, moving bacteria with ground-truth tracks.
+    """Simulate growing, dividing, moving bacteria with ground-truth tracks.
 
     Each frame a cell's length (rods, filaments) or volume (cocci) grows by
-    ``growth`` (exponential growth). A rod divides into two halves when it
+    `growth` (exponential growth). A rod divides into two halves when it
     reaches twice its birth length; a coccus splits into two touching
     spheres when its volume doubles. Daughters get new track ids and their
     mother as parent (Cell Tracking Challenge convention).
 
-    Parameters:
-        n_t (int): Number of frames.
-        shape (tuple): (Z,) Y, X in voxels.
-        n (int): Cells in the first frame.
-        kind (str): "rod", "coccus", "filament" or "mixed".
-        growth (float): Relative growth per frame (0.15 = 15 %).
-        drift (array-like | None): Global displacement per frame (voxels).
-        jitter (float): Random motion per frame (voxels, sigma).
-        seed (int): Random seed.
-        noise (float): Image noise sigma.
+    Parameters
+    ----------
+    n_t : int, optional
+        Number of frames (default 8).
+    shape : tuple of int, optional
+        (Z,) Y, X in voxels (default (32, 96, 96)).
+    n : int, optional
+        Cells in the first frame (default 6).
+    kind : str, optional
+        "rod", "coccus", "filament" or "mixed" (default "rod").
+    growth : float, optional
+        Relative growth per frame, 0.15 = 15 % (default 0.15).
+    drift : array-like or None, optional
+        Global displacement per frame, in voxels (default None).
+    jitter : float, optional
+        Random motion per frame, in voxels (sigma; default 0.5).
+    seed : int, optional
+        Random seed (default 0).
+    noise : float, optional
+        Image noise sigma (default 0.05).
 
-    Returns:
-        tuple: (images TZYX float32, labels TZYX uint16 by track id,
-        lineage DataFrame [label, t1, t2, parent]).
+    Returns
+    -------
+    images : np.ndarray
+        Images, TZYX float32.
+    labels : np.ndarray
+        Labels by track id, TZYX uint16.
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
 
-    Works on:
-        2D (shape = (Y, X)) and 3D (shape = (Z, Y, X)).
+    See Also
+    --------
+    synthetic_cells : A single frame.
+
+    Notes
+    -----
+    Works on 2D (`shape = (Y, X)`) and 3D (`shape = (Z, Y, X)`).
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=3, shape=(32, 32), n=2)
+    >>> imgs.shape, labs.shape
+    ((3, 32, 32), (3, 32, 32))
+    >>> lin.columns.tolist()
+    ['label', 't1', 't2', 'parent']
     """
     rng = np.random.default_rng(seed)
     ndim = len(shape)

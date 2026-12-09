@@ -20,3 +20,26 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[test]"
       - run: pytest -q -m "not slow"
+      - name: docstring examples
+        run: pytest -q --doctest-modules src
+
+  docs:
+    # The deploy workflow only runs on main; catch a broken reference or a
+    # docstring mkdocstrings cannot render before it gets there.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ".[docs]"
+      - name: zensical build --strict
+        run: zensical build --strict
+
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DavidAnson/markdownlint-cli2-action@v20
+        with:
+          globs: "**/*.md"

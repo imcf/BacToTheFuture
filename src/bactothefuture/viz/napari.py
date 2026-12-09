@@ -1,4 +1,9 @@
-"""napari helpers: open results and browse one cell's track and family."""
+"""Helpers for napari: open results, browse one cell's track and family.
+
+`show` opens images, masks and tracks in a viewer; `add_track_browser`
+docks a widget that follows one cell and its lineage. Needs the optional
+`napari` and `magicgui` packages and a display.
+"""
 
 from __future__ import annotations
 
@@ -12,20 +17,54 @@ def show(imgs=None, masks=None, tracked=None, table=None, lineage=None,
          min_track_len: int = 1):
     """Open images, masks and tracks in napari (3D view for volumes).
 
-    Parameters:
-        imgs (np.ndarray | None): T(Z)YX images.
-        masks (np.ndarray | None): T(Z)YX per-frame labels.
-        tracked (np.ndarray | None): T(Z)YX track-labelled masks.
-        table (pd.DataFrame | None): Track table (track_id, t, (z,) y, x
-            in um); computed from ``tracked`` if None.
-        lineage (pd.DataFrame | None): For division links.
-        voxel_um (float | sequence): Voxel size (um), sets the scale.
-        viewer (napari.Viewer | None): Add to an existing viewer.
-        browser (bool): Dock the track browser (needs ``tracked``).
-        min_track_len (int): Hide shorter tracks in the tracks layer.
+    Adds an image layer, a (hidden) masks layer, a track-labelled layer
+    and a tracks layer, all scaled by the voxel size. At least one of
+    `imgs`, `tracked` or `masks` is required. Without `tracked`, only the
+    image and masks layers are added.
 
-    Returns:
-        napari.Viewer
+    Parameters
+    ----------
+    imgs : np.ndarray or None, optional
+        T(Z)YX images.
+    masks : np.ndarray or None, optional
+        T(Z)YX per-frame labels.
+    tracked : np.ndarray or None, optional
+        T(Z)YX track-labelled masks.
+    table : pd.DataFrame or None, optional
+        Track table (`track_id`, `t`, (`z`,) `y`, `x` in um); computed
+        from `tracked` when None.
+    lineage : pd.DataFrame or None, optional
+        Lineage, used for the division links of the tracks layer and for
+        the track browser.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, sets the layer scale (default 1.0).
+    viewer : napari.Viewer or None, optional
+        Add to an existing viewer (default None, a new viewer).
+    browser : bool, optional
+        Dock the track browser; needs `tracked` and `lineage` (default
+        True).
+    min_track_len : int, optional
+        Hide tracks shorter than this many frames in the tracks layer
+        (default 1).
+
+    Returns
+    -------
+    napari.Viewer
+        The viewer holding the layers.
+
+    See Also
+    --------
+    add_track_browser : The docked browser widget.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.viz.napari import show
+    >>> imgs, masks, lin = bttf.synthetic_movie(
+    ...     n_t=4, shape=(64, 64), n=1)  # doctest: +SKIP
+    >>> lin, tracked = bttf.track_lap(masks)  # doctest: +SKIP
+    >>> viewer = show(imgs, masks, tracked, lineage=lin,
+    ...               voxel_um=0.1)  # doctest: +SKIP
     """
     napari = require("napari")
     from ..io import tracks_to_napari
@@ -69,26 +108,46 @@ def add_track_browser(viewer, labels_layer, tracks_layer, lineage, df=None,
                       track_data=None):
     """Dock a track browser in napari to follow one cell at a time.
 
-    * Double-click a cell (any layer active) or type a track id to select.
-    * Only the selected cell is drawn in ``labels_layer`` and its full
+    - Double-click a cell (any layer active) or type a track id to select.
+    - Only the selected cell is drawn in `labels_layer` and its full
       trajectory + lineage (ancestors and descendants) is drawn in a thick
       "selected track" layer; the other tracks are dimmed.
-    * "follow" keeps the camera centred on the cell when moving in time.
-    * With ``df`` holding an ``exit`` column (from
-      :func:`bactothefuture.cluster.add_cluster_and_motion`), a drop-down
+    - "follow" keeps the camera centred on the cell when moving in time.
+    - With `df` holding an `exit` column (from
+      `bactothefuture.cluster.add_cluster_and_motion`), a drop-down
       lists the tracks that leave the cluster.
 
-    Parameters:
-        viewer (napari.Viewer): Viewer holding the layers.
-        labels_layer: Labels layer of the track-relabelled masks.
-        tracks_layer: Tracks layer, data ``[track_id, t, (z,) y, x]``.
-        lineage (pd.DataFrame): label, t1, t2, parent.
-        df (pd.DataFrame | None): Per-cell table (speeds, exit).
-        track_data (np.ndarray | None): All tracks ``[id, t, ...]``, if
-            ``tracks_layer`` only shows a filtered subset.
+    Parameters
+    ----------
+    viewer : napari.Viewer
+        Viewer holding the layers.
+    labels_layer : napari.layers.Labels
+        Labels layer of the track-relabelled masks.
+    tracks_layer : napari.layers.Tracks
+        Tracks layer, data `[track_id, t, (z,) y, x]`.
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    df : pd.DataFrame or None, optional
+        Per-cell table (speeds, `exit`) shown in the info label (default
+        None).
+    track_data : np.ndarray or None, optional
+        All tracks `[id, t, ...]`, if `tracks_layer` only shows a
+        filtered subset (default None, use the layer data).
 
-    Returns:
-        magicgui Container: the docked widget.
+    Returns
+    -------
+    magicgui.widgets.Container
+        The docked widget.
+
+    See Also
+    --------
+    show : Open a viewer and dock this browser.
+
+    Examples
+    --------
+    >>> from bactothefuture.viz.napari import add_track_browser
+    >>> panel = add_track_browser(
+    ...     viewer, labels_layer, tracks_layer, lineage)  # doctest: +SKIP
     """
     widgets = require("magicgui.widgets")
 
@@ -107,7 +166,18 @@ def add_track_browser(viewer, labels_layer, tracks_layer, lineage, df=None,
         kids.setdefault(p, []).append(c)
 
     def family(tid):
-        """Track id plus all its ancestors and descendants."""
+        """List a track with its ancestors and descendants.
+
+        Parameters
+        ----------
+        tid : int
+            Track id.
+
+        Returns
+        -------
+        list of int
+            Sorted ids of the family that have track data.
+        """
         fam, p = {tid}, parent.get(tid)
         while p and p not in fam:
             fam.add(p)
@@ -137,6 +207,7 @@ def add_track_browser(viewer, labels_layer, tracks_layer, lineage, df=None,
                                        only_cell, info, clear])
 
     def centre():
+        """Centre the camera on the selected cell (if "follow" is on)."""
         tid = track_id.value
         if not follow.value or tid not in rows:
             return
@@ -149,6 +220,13 @@ def add_track_browser(viewer, labels_layer, tracks_layer, lineage, df=None,
         viewer.camera.center = centre_w
 
     def select(tid):
+        """Show only track `tid` and its family; update the info label.
+
+        Parameters
+        ----------
+        tid : int
+            Track id (0 or unknown clears the selection).
+        """
         if "selected track" in viewer.layers:
             viewer.layers.remove("selected track")
         if tid not in rows:
@@ -195,6 +273,15 @@ def add_track_browser(viewer, labels_layer, tracks_layer, lineage, df=None,
 
     @viewer.mouse_double_click_callbacks.append
     def _pick(viewer_, event):
+        """Select the track of the cell double-clicked in the viewer.
+
+        Parameters
+        ----------
+        viewer_ : napari.Viewer
+            The viewer.
+        event : napari.utils.events.Event
+            Mouse event (position and view direction).
+        """
         # label under the cursor (hidden cells too); in 3D the first cell
         # hit along the viewing ray
         val = labels_layer.get_value(

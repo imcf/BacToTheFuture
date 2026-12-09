@@ -1,4 +1,16 @@
-"""Motility from tracks: velocities, speeds, MSD, persistence."""
+"""Motility from tracks: velocities, speeds, MSD and persistence.
+
+Every function takes a track table in um (`track_id`, `t`, (`z`,) `y`,
+`x`), such as the one from `bttf.track_table`.
+
+Contents:
+
+- `add_motion`: per-step velocity and speed columns, optionally
+  drift-corrected.
+- `msd`, `fit_msd`: mean squared displacement and its power-law fit.
+- `track_motility`: path length, net displacement and straightness per
+  track.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +19,18 @@ import pandas as pd
 
 
 def _pos(df: pd.DataFrame) -> list[str]:
+    """Return the position columns present in a table.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Table that may have `z`, `y` and `x` columns.
+
+    Returns
+    -------
+    list of str
+        The present names among `z`, `y`, `x`, in that order.
+    """
     return [a for a in ("z", "y", "x") if a in df]
 
 
@@ -14,16 +38,41 @@ def add_motion(df: pd.DataFrame, dt_s: float,
                reference: pd.Series | None = None) -> pd.DataFrame:
     """Add per-step velocity and speed columns to a track table.
 
-    Parameters:
-        df (pd.DataFrame): track_id, t, (z,) y, x in um.
-        dt_s (float): Frame interval (s).
-        reference (pd.Series | None): Boolean per row; the mean motion of
-            these cells per frame (e.g. the colony) is subtracted to give
-            ``speed_rel_um_min``. None = mean of all cells.
+    The velocity of a step is the displacement divided by the number of
+    frames since the previous detection of the track (gaps are allowed).
 
-    Returns:
-        pd.DataFrame: Copy sorted by track_id, t with d<axis> (um per
-        frame), speed_um_min and speed_rel_um_min.
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Track table with `track_id`, `t`, (`z`,) `y`, `x` in um.
+    dt_s : float
+        Frame interval, in s.
+    reference : pd.Series or None, optional
+        Boolean per row; the mean motion of these cells per frame (e.g. the
+        colony) is subtracted to give `speed_rel_um_min`. None means the
+        mean of all cells (default None).
+
+    Returns
+    -------
+    pd.DataFrame
+        Copy sorted by `track_id`, `t` with `d<axis>` (um per frame),
+        `speed_um_min` and `speed_rel_um_min` (um/min).
+
+    See Also
+    --------
+    track_motility : Per-track summary.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> df = pd.DataFrame({"track_id": [1, 1, 1], "t": [0, 1, 2],
+    ...                    "y": [0.0, 3.0, 6.0], "x": [0.0, 4.0, 8.0]})
+    >>> out = bttf.add_motion(df, dt_s=60.0)
+    >>> out.speed_um_min.round(1).tolist()
+    [nan, 5.0, 5.0]
+    >>> out.speed_rel_um_min.round(1).tolist()  # no other cell: no motion
+    [nan, 0.0, 0.0]
     """
     pos = _pos(df)
     d = [f"d{a}" for a in pos]
@@ -44,20 +93,43 @@ def add_motion(df: pd.DataFrame, dt_s: float,
 
 def msd(df: pd.DataFrame, dt_s: float, max_lag: int | None = None,
         by_track: bool = False) -> pd.DataFrame:
-    """Mean squared displacement against time lag.
+    """Compute the mean squared displacement against the time lag.
 
-    Fit ``msd = 2 n D t^alpha`` (n = dimensions): alpha ~ 1 diffusive,
-    ~ 2 directed (swimming), < 1 confined.
+    Fit `msd = 2 n D t^alpha` (n = dimensions): alpha ~ 1 is diffusive,
+    ~ 2 directed (swimming), < 1 confined. Pairs of positions across gaps
+    in a track are skipped.
 
-    Parameters:
-        df (pd.DataFrame): track_id, t, (z,) y, x in um.
-        dt_s (float): Frame interval (s).
-        max_lag (int | None): Largest lag (frames); default half the
-            longest track.
-        by_track (bool): One MSD curve per track instead of the ensemble.
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Track table with `track_id`, `t`, (`z`,) `y`, `x` in um.
+    dt_s : float
+        Frame interval, in s.
+    max_lag : int or None, optional
+        Largest lag in frames; None means half the longest track
+        (default None).
+    by_track : bool, optional
+        One MSD curve per track instead of the ensemble (default False).
 
-    Returns:
-        pd.DataFrame: lag (frames), lag_s, msd_um2, n (pairs) [, track_id].
+    Returns
+    -------
+    pd.DataFrame
+        `lag` (frames), `n` (number of pairs), `msd_um2`, `lag_s`
+        (and `track_id` when `by_track`).
+
+    See Also
+    --------
+    fit_msd : Fit the power law.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> df = pd.DataFrame({"track_id": [1] * 4, "t": range(4),
+    ...                    "y": [0.0, 1.0, 2.0, 3.0], "x": 0.0})
+    >>> m = bttf.msd(df, dt_s=2.0)
+    >>> m.lag.tolist(), m.msd_um2.tolist(), m.lag_s.tolist()
+    ([1], [1.0], [2.0])
     """
     pos = _pos(df)
     rows = []
@@ -83,15 +155,36 @@ def msd(df: pd.DataFrame, dt_s: float, max_lag: int | None = None,
 
 def fit_msd(m: pd.DataFrame, ndim: int = 3,
             max_lag: int | None = None) -> dict:
-    """Fit ``msd = 2 ndim D t^alpha`` on log-log axes.
+    """Fit `msd = 2 ndim D t^alpha` on log-log axes.
 
-    Parameters:
-        m (pd.DataFrame): From :func:`msd` (ensemble).
-        ndim (int): Spatial dimensions.
-        max_lag (int | None): Only fit lags up to this (frames).
+    Parameters
+    ----------
+    m : pd.DataFrame
+        Ensemble MSD from `msd`.
+    ndim : int, optional
+        Number of spatial dimensions (default 3).
+    max_lag : int or None, optional
+        Only fit lags up to this value, in frames (default None, all).
 
-    Returns:
-        dict: D_um2_s (diffusion coefficient), alpha.
+    Returns
+    -------
+    dict of str to float
+        `D_um2_s` (diffusion coefficient, um^2/s) and `alpha` (anomalous
+        exponent); both NaN with fewer than two usable points.
+
+    See Also
+    --------
+    msd : Compute the input curve.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> m = pd.DataFrame({"lag": [1, 2, 4], "lag_s": [1.0, 2.0, 4.0],
+    ...                   "msd_um2": [4.0, 8.0, 16.0]})
+    >>> r = bttf.fit_msd(m, ndim=2)
+    >>> round(r["alpha"], 2), round(r["D_um2_s"], 2)
+    (1.0, 1.0)
     """
     m = m if max_lag is None else m[m.lag <= max_lag]
     m = m[m.msd_um2 > 0]
@@ -102,12 +195,35 @@ def fit_msd(m: pd.DataFrame, ndim: int = 3,
 
 
 def track_motility(df: pd.DataFrame, dt_s: float) -> pd.DataFrame:
-    """Per-track motility summary.
+    """Summarise the motility of every track.
 
-    Returns:
-        pd.DataFrame: per track_id: n_frames, path_um, net_um (start to
-        end), straightness (net / path, 1 = straight line), mean and max
-        speed (um/min).
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Track table with `track_id`, `t`, (`z`,) `y`, `x` in um.
+    dt_s : float
+        Frame interval, in s.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per `track_id`: `n_frames`, `path_um`, `net_um` (start to
+        end), `straightness` (net / path, 1 = straight line),
+        `mean_speed_um_min` and `max_speed_um_min`.
+
+    See Also
+    --------
+    add_motion : Per-step speeds.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> df = pd.DataFrame({"track_id": [1, 1, 1], "t": [0, 1, 2],
+    ...                    "y": [0.0, 3.0, 3.0], "x": [0.0, 4.0, 4.0]})
+    >>> r = bttf.track_motility(df, dt_s=60.0).iloc[0]
+    >>> float(r.path_um), float(r.net_um), float(r.straightness)
+    (5.0, 5.0, 1.0)
     """
     pos = _pos(df)
     rows = []

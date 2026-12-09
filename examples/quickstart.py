@@ -31,7 +31,7 @@ cycles = bttf.cell_cycles(lineage, cells, DT)
 motility = bttf.track_motility(cells, DT)
 
 # 5. how good is it?
-seg = bttf.evaluate.seg_scores_stack(truth, masks).mean(numeric_only=True)
+seg = bttf.seg_scores_stack(truth, masks).mean(numeric_only=True)
 div = bttf.division_scores(true_lineage, lineage, truth, tracked)
 print(f"segmentation F1 {seg.f1:.2f}, division F1 {div['f1']:.2f}")
 # complete cycles need a birth and a division inside the movie; here we

@@ -1,8 +1,28 @@
 """Lineages: family trees, cleaning implausible divisions, gap closing.
 
-A lineage is a DataFrame with one row per track: ``label`` (track id),
-``t1`` / ``t2`` (first / last frame) and ``parent`` (mother track id, 0 if
-none), as in the Cell Tracking Challenge ``res_track.txt``.
+A lineage is a DataFrame with one row per track: `label` (track id),
+`t1` / `t2` (first / last frame) and `parent` (mother track id, 0 if
+none), as in the Cell Tracking Challenge `res_track.txt`.
+
+| function | purpose |
+| --- | --- |
+| `lineage_from_masks` | Build a lineage from track-labelled masks |
+| `children`, `ancestors`, `descendants` | Walk the family tree |
+| `add_generations` | Add generation and founder columns |
+| `to_networkx` | Lineage as a directed graph |
+| `filter_tracks` | Drop short tracks |
+| `validate_lineage` | List consistency problems |
+| `split_at_divisions` | Convert "mother keeps her id" lineages |
+| `clean_tracks` | Remove implausible divisions, close gaps |
+
+Examples
+--------
+>>> import pandas as pd
+>>> import bactothefuture as bttf
+>>> lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 3, 3],
+...                     "t2": [2, 5, 5], "parent": [0, 1, 1]})
+>>> bttf.validate_lineage(lin)
+[]
 """
 
 from __future__ import annotations
@@ -18,14 +38,32 @@ from .._utils import UnionFind, relabel_lut
 
 
 def lineage_from_masks(masks: np.ndarray, parents: dict | None = None):
-    """Lineage (label, t1, t2, parent) from track-labelled masks.
+    """Build a lineage from track-labelled masks.
 
-    Parameters:
-        masks (np.ndarray): T(Z)YX masks, one id per cell over time.
-        parents (dict | None): daughter id -> mother id for divisions.
+    The first and last frame in which each label appears give `t1` and
+    `t2`. Divisions cannot be read from the masks: pass them as `parents`.
 
-    Returns:
-        pd.DataFrame: label, t1, t2, parent.
+    Parameters
+    ----------
+    masks : np.ndarray
+        T(Z)YX masks, one id per cell over time.
+    parents : dict or None, optional
+        Daughter id to mother id for divisions (default None, no
+        division).
+
+    Returns
+    -------
+    pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent` (0 if none).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.track import lineage_from_masks
+    >>> m = np.zeros((3, 4, 4), int)
+    >>> m[0:2, 0, 0], m[1:3, 2, 2] = 1, 2
+    >>> lineage_from_masks(m, {2: 1}).values.tolist()
+    [[1, 0, 1, 0], [2, 1, 2, 1]]
     """
     span = {}
     for t, m in enumerate(masks):
@@ -39,7 +77,27 @@ def lineage_from_masks(masks: np.ndarray, parents: dict | None = None):
 
 
 def children(lineage: pd.DataFrame) -> dict[int, list[int]]:
-    """Mother id -> list of daughter ids."""
+    """Map every mother track id to the list of its daughter ids.
+
+    Parameters
+    ----------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+
+    Returns
+    -------
+    dict of int to list of int
+        Daughter ids of each track that divides.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 3, 3],
+    ...                     "t2": [2, 5, 5], "parent": [0, 1, 1]})
+    >>> from bactothefuture.track import children
+    >>> children(lin)
+    {1: [2, 3]}
+    """
     out: dict[int, list[int]] = {}
     for r in lineage.itertuples():
         if r.parent > 0:
@@ -48,7 +106,29 @@ def children(lineage: pd.DataFrame) -> dict[int, list[int]]:
 
 
 def ancestors(lineage: pd.DataFrame, track_id: int) -> list[int]:
-    """Mother, grandmother, ... of a track (closest first)."""
+    """List the mother, grandmother, ... of a track, closest first.
+
+    Parameters
+    ----------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    track_id : int
+        Track whose ancestors are listed.
+
+    Returns
+    -------
+    list of int
+        Ancestor ids; empty for a founder.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 3, 3],
+    ...                     "t2": [2, 5, 5], "parent": [0, 1, 1]})
+    >>> from bactothefuture.track import ancestors
+    >>> ancestors(lin, 2)
+    [1]
+    """
     par = dict(zip(lineage.label.astype(int), lineage.parent.astype(int)))
     out, p = [], par.get(track_id, 0)
     while p and p not in out:
@@ -58,7 +138,29 @@ def ancestors(lineage: pd.DataFrame, track_id: int) -> list[int]:
 
 
 def descendants(lineage: pd.DataFrame, track_id: int) -> list[int]:
-    """All daughters, granddaughters, ... of a track."""
+    """List all daughters, granddaughters, ... of a track.
+
+    Parameters
+    ----------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    track_id : int
+        Track whose descendants are listed.
+
+    Returns
+    -------
+    list of int
+        Descendant ids; empty when the track never divides.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 3, 3],
+    ...                     "t2": [2, 5, 5], "parent": [0, 1, 1]})
+    >>> from bactothefuture.track import descendants
+    >>> descendants(lin, 1)
+    [2, 3]
+    """
     kids = children(lineage)
     out, todo = [], [track_id]
     while todo:
@@ -70,7 +172,30 @@ def descendants(lineage: pd.DataFrame, track_id: int) -> list[int]:
 
 
 def add_generations(lineage: pd.DataFrame) -> pd.DataFrame:
-    """Add ``generation`` (0 = no mother) and ``root`` (founder) columns."""
+    """Add `generation` and `root` columns to a lineage.
+
+    `generation` counts the ancestors of a track (0 = no mother) and
+    `root` is the id of its founder. The input is not modified.
+
+    Parameters
+    ----------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+
+    Returns
+    -------
+    pd.DataFrame
+        Copy of `lineage` with the extra columns `generation` and `root`.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 3, 3],
+    ...                     "t2": [2, 5, 5], "parent": [0, 1, 1]})
+    >>> bttf.add_generations(lin).generation.tolist()
+    [0, 1, 1]
+    """
     lin = lineage.copy()
     par = dict(zip(lin.label.astype(int), lin.parent.astype(int)))
     gen, root = [], []
@@ -84,7 +209,30 @@ def add_generations(lineage: pd.DataFrame) -> pd.DataFrame:
 
 
 def to_networkx(lineage: pd.DataFrame):
-    """Directed lineage graph (mother -> daughter), track ids as nodes."""
+    """Build the directed lineage graph, mother to daughter.
+
+    Requires `networkx`. Track ids are the nodes, with `t1` and `t2` as
+    node attributes.
+
+    Parameters
+    ----------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+
+    Returns
+    -------
+    networkx.DiGraph
+        One node per track, one edge per mother to daughter link.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 3, 3],
+    ...                     "t2": [2, 5, 5], "parent": [0, 1, 1]})
+    >>> from bactothefuture.track import to_networkx
+    >>> sorted(to_networkx(lin).edges)
+    [(1, 2), (1, 3)]
+    """
     import networkx as nx
 
     g = nx.DiGraph()
@@ -99,15 +247,40 @@ def filter_tracks(tracked: np.ndarray, lineage: pd.DataFrame,
                   min_length: int = 1, keep_families: bool = True):
     """Remove short tracks (and their pixels) from masks and lineage.
 
-    Parameters:
-        tracked (np.ndarray): T(Z)YX track-labelled masks.
-        lineage (pd.DataFrame): Lineage.
-        min_length (int): Shortest track kept (frames).
-        keep_families (bool): Keep short tracks that have a mother or
-            daughters (e.g. a cell that divides quickly).
+    A dropped track's descendants are reattached to their closest kept
+    ancestor. The input masks are not modified.
 
-    Returns:
-        tuple: (filtered masks copy, filtered lineage).
+    Parameters
+    ----------
+    tracked : np.ndarray
+        T(Z)YX track-labelled masks.
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    min_length : int, optional
+        Shortest track kept, in frames (default 1).
+    keep_families : bool, optional
+        Keep short tracks that have a mother or daughters, e.g. a cell
+        that divides quickly (default True).
+
+    Returns
+    -------
+    tracked : np.ndarray
+        Filtered copy of the masks.
+    lineage : pd.DataFrame
+        Filtered lineage with a fresh index.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from bactothefuture.track import filter_tracks
+    >>> m = np.zeros((3, 4, 4), int)
+    >>> m[:, 0, 0], m[0, 2, 2] = 1, 2
+    >>> lin = pd.DataFrame({"label": [1, 2], "t1": [0, 0],
+    ...                     "t2": [2, 0], "parent": [0, 0]})
+    >>> out, lin2 = filter_tracks(m, lin, min_length=2)
+    >>> lin2.label.tolist(), int(out.max())
+    ([1], 1)
     """
     n = lineage.t2 - lineage.t1 + 1
     keep = n >= min_length
@@ -126,19 +299,34 @@ def filter_tracks(tracked: np.ndarray, lineage: pd.DataFrame,
 
 def validate_lineage(lineage: pd.DataFrame,
                      tracked: np.ndarray | None = None) -> list[str]:
-    """Consistency problems of a lineage (empty list = valid).
+    """List the consistency problems of a lineage (empty list = valid).
 
     Checks: unique labels, t1 <= t2, every parent exists and ends before
     its daughter starts, no cell is its own ancestor, and (with
-    ``tracked``) every track is present in the masks exactly from t1 to
+    `tracked`) every track is present in the masks exactly from t1 to
     t2 (gaps allowed inside).
 
-    Parameters:
-        lineage (pd.DataFrame): label, t1, t2, parent.
-        tracked (np.ndarray | None): T(Z)YX masks labelled by track id.
+    Parameters
+    ----------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    tracked : np.ndarray or None, optional
+        T(Z)YX masks labelled by track id (default None, masks not
+        checked).
 
-    Returns:
-        list[str]: Human-readable problems.
+    Returns
+    -------
+    list of str
+        Human-readable problems; empty when the lineage is valid.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> import bactothefuture as bttf
+    >>> lin = pd.DataFrame({"label": [1, 2], "t1": [0, 1],
+    ...                     "t2": [2, 3], "parent": [0, 1]})
+    >>> bttf.validate_lineage(lin)
+    ['track 2: starts at 1 before parent 1 ends (2)']
     """
     out = []
     lin = lineage.set_index("label")
@@ -183,13 +371,31 @@ def split_at_divisions(tracked: np.ndarray, births) -> tuple:
     and *both* daughters start new tracks. This relabels the mother's
     pixels from the division frame on with a fresh id.
 
-    Parameters:
-        tracked (np.ndarray): T(Z)YX masks labelled by cell id.
-        births (iterable): ``(daughter_id, mother_id, frame)`` per division,
-            ``frame`` = first frame of the daughter.
+    Parameters
+    ----------
+    tracked : np.ndarray
+        T(Z)YX masks labelled by cell id.
+    births : iterable of tuple
+        `(daughter_id, mother_id, frame)` per division, where `frame` is
+        the first frame of the daughter.
 
-    Returns:
-        tuple: (relabelled masks copy (int32), lineage DataFrame).
+    Returns
+    -------
+    tracked : np.ndarray
+        Relabelled copy of the masks (int32).
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from bactothefuture.track import split_at_divisions
+    >>> m = np.zeros((3, 4, 4), int)
+    >>> m[:, 0, 0] = 1                 # mother, keeps id 1
+    >>> m[1:, 3, 3] = 2                # new cell from frame 1
+    >>> out, lin = split_at_divisions(m, [(2, 1, 1)])
+    >>> lin.values.tolist()
+    [[1, 0, 0, 0], [2, 1, 2, 1], [3, 1, 2, 1]]
     """
     out = np.asarray(tracked).astype(np.int32, copy=True)
     nxt = int(out.max(initial=0)) + 1
@@ -211,25 +417,39 @@ def _gap_matches(pe: np.ndarray, te: np.ndarray, ps: np.ndarray,
                  ts: np.ndarray, max_gap: int, max_step_um: float,
                  size_ratio: tuple | None = None,
                  max_exact: int = 4_000_000) -> list:
-    """One-to-one linking of track ends to later track starts.
+    """Link track ends one-to-one to later track starts.
 
     Only feasible pairs are built (1 <= dt <= max_gap + 1, distance
     <= max_step_um * dt, optional size ratio), found with a KD-tree over
     (z, y, x, scaled t); each connected component of candidates is then
-    solved exactly (greedily above ``max_exact``). Avoids the dense ends x
+    solved exactly (greedily above `max_exact`). Avoids the dense ends x
     starts matrix (116 GiB for ~1e5 tracks).
 
-    Parameters:
-        pe, ps (np.ndarray): (N, 3) end / (M, 3) start positions (um).
-        te, ts (np.ndarray): End / start frame indices.
-        max_gap (int): Missing frames that may be bridged.
-        max_step_um (float): Max displacement per frame.
-        size_ratio (tuple | None): (end sizes, start sizes, max ratio).
-        max_exact (int): Largest component (ends x starts) solved
-            exactly; bigger ones are linked cheapest first.
+    Parameters
+    ----------
+    pe : np.ndarray
+        (N, 3) positions of the track ends, in um.
+    te : np.ndarray
+        Frame index of each end.
+    ps : np.ndarray
+        (M, 3) positions of the track starts, in um.
+    ts : np.ndarray
+        Frame index of each start.
+    max_gap : int
+        Missing frames that may be bridged.
+    max_step_um : float
+        Largest displacement per frame, in um.
+    size_ratio : tuple or None, optional
+        `(end sizes, start sizes, max ratio)` (default None, no size
+        check).
+    max_exact : int, optional
+        Largest component (ends x starts) solved exactly; bigger ones are
+        linked cheapest first (default 4,000,000).
 
-    Returns:
-        list: (end index, start index) pairs.
+    Returns
+    -------
+    list of tuple
+        `(end index, start index)` pairs.
     """
     r = max_step_um * (max_gap + 1)
     k = r / (max_gap + 1)  # t scale: the 4D ball holds every feasible pair
@@ -286,34 +506,67 @@ def clean_tracks(tracked: np.ndarray, lineage: pd.DataFrame, voxel_um=1.0,
     """Remove implausible divisions and close gaps in tracks.
 
     1. **Divisions** are kept only if the daughters' summed volume matches
-       the mother's (within ``vol_tol``), the daughters have similar sizes
-       (smaller / larger >= ``min_ratio``) and the mother track lasted at
-       least ``min_cycle_frames``. Otherwise the daughter closest to the
+       the mother's (within `vol_tol`), the daughters have similar sizes
+       (smaller / larger >= `min_ratio`) and the mother track lasted at
+       least `min_cycle_frames`. Otherwise the daughter closest to the
        mother (position and size) continues the mother's track and the
        others start new tracks. One-daughter "divisions" become
        continuations.
     2. **Gaps**: a track that ends is joined to a track that starts
-       1..``max_gap``+1 frames later, within ``max_step_um`` per frame
-       and, with ``gap_size_ratio``, of similar size (one-to-one, closest
+       1..`max_gap`+1 frames later, within `max_step_um` per frame
+       and, with `gap_size_ratio`, of similar size (one-to-one, closest
        first).
 
-    Parameters:
-        tracked (np.ndarray): T(Z)YX masks labelled by track id. Relabelled
-            **in place**.
-        lineage (pd.DataFrame): Lineage (label, t1, t2, parent).
-        voxel_um (float | sequence): Voxel size (um).
-        vol_tol (float): Allowed relative volume mismatch at division.
-        min_ratio (float): Minimum daughter size ratio.
-        min_cycle_frames (int): Shortest plausible cell cycle (frames).
-        max_gap (int): Missing frames that may be bridged.
-        max_step_um (float): Max displacement per frame for gap closing.
-        gap_size_ratio (float | None): Gap closing only joins objects whose
-            sizes differ less than this factor (e.g. 1.5: smaller / larger
-            >= 1 / 1.5). Distance alone happily joins a track to a
-            neighbour, which makes zig-zag tracks. None = no size check.
+    Parameters
+    ----------
+    tracked : np.ndarray
+        T(Z)YX masks labelled by track id. Relabelled **in place**.
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis (default 1.0).
+    vol_tol : float, optional
+        Allowed relative volume mismatch at a division (default 0.5).
+    min_ratio : float, optional
+        Minimum size ratio (smaller / larger) of the two daughters
+        (default 0.4).
+    min_cycle_frames : int, optional
+        Shortest plausible cell cycle, in frames (default 0).
+    max_gap : int, optional
+        Missing frames that may be bridged (default 2).
+    max_step_um : float, optional
+        Largest displacement per frame for gap closing, in um (default
+        2.0).
+    gap_size_ratio : float or None, optional
+        Gap closing only joins objects whose sizes differ less than this
+        factor (e.g. 1.5: smaller / larger >= 1 / 1.5). Distance alone
+        happily joins a track to a neighbour, which makes zig-zag
+        tracks. Default None, no size check.
 
-    Returns:
-        tuple: (new lineage DataFrame, tracked, dict of counts).
+    Returns
+    -------
+    lineage : pd.DataFrame
+        New lineage with columns `label`, `t1`, `t2`, `parent`.
+    tracked : np.ndarray
+        The same masks array, relabelled in place.
+    counts : dict of str to int
+        `divisions_in`, `divisions_kept`, `divisions_to_continuation` and
+        `gaps_closed`.
+
+    See Also
+    --------
+    track_lap : Produces the tracks cleaned here.
+    validate_lineage : Check the result.
+
+    Examples
+    --------
+    >>> import bactothefuture as bttf
+    >>> imgs, masks, truth = bttf.synthetic_movie(
+    ...     n_t=4, shape=(64, 64), n=1, growth=0.4, seed=0)
+    >>> lin, tracked = bttf.track_lap(masks, max_step_um=4.0)
+    >>> lin, tracked, n = bttf.clean_tracks(tracked, lin, voxel_um=1.0)
+    >>> n["divisions_in"], n["divisions_kept"]
+    (1, 1)
     """
     from ..measure import track_table
 

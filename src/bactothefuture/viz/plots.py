@@ -1,4 +1,14 @@
-"""matplotlib plots: lineage trees, growth, colony summaries."""
+"""Matplotlib plots: lineage trees, growth, colony summaries.
+
+| function | shows |
+| --- | --- |
+| `plot_lineage` | Lineage trees, time on x |
+| `plot_growth` | Size of tracks over time |
+| `plot_summary` | Cells inside / outside the cluster, exits, speeds |
+
+Needs the optional `matplotlib` package. All functions accept existing
+axes and return the axes they draw on.
+"""
 
 from __future__ import annotations
 
@@ -13,16 +23,48 @@ def plot_lineage(lineage: pd.DataFrame, root: int | None = None,
                  label: bool = True):
     """Draw lineage trees (time on x, one row per leaf).
 
-    Parameters:
-        lineage (pd.DataFrame): label, t1, t2, parent.
-        root (int | None): Draw only this founder's family.
-        dt_s (float | None): Frame interval; x axis in minutes if given.
-        ax: Matplotlib axes (new figure if None).
-        color_by (dict | None): track_id -> colour.
-        label (bool): Write track ids at the branch starts.
+    Each track is a horizontal line from its first to its last frame;
+    divisions are drawn as vertical connectors to the daughters. Mothers
+    are centred on their daughters and the y axis is inverted, so the
+    first founder is on top.
 
-    Returns:
-        matplotlib Axes.
+    Parameters
+    ----------
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    root : int or None, optional
+        Draw only this founder's family (default None, every founder).
+    dt_s : float or None, optional
+        Frame interval in s; the x axis is then in minutes (default None,
+        x axis in frames).
+    ax : matplotlib.axes.Axes or None, optional
+        Axes to draw on (default None, a new figure).
+    color_by : dict or None, optional
+        Track id to matplotlib colour; tracks not listed use `"C0"`
+        (default None).
+    label : bool, optional
+        Write the track ids at the branch starts (default True).
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The axes holding the tree.
+
+    See Also
+    --------
+    plot_growth : Size of the same tracks over time.
+
+    Examples
+    --------
+    >>> import matplotlib
+    >>> matplotlib.use("Agg")
+    >>> import pandas as pd
+    >>> from bactothefuture.viz.plots import plot_lineage
+    >>> lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 3, 3],
+    ...                     "t2": [2, 5, 5], "parent": [0, 1, 1]})
+    >>> ax = plot_lineage(lin, dt_s=60)
+    >>> ax.get_xlabel()
+    'time (min)'
     """
     plt = require("matplotlib.pyplot")
     from ..track.lineage import children, descendants
@@ -39,6 +81,13 @@ def plot_lineage(lineage: pd.DataFrame, root: int | None = None,
     nxt = [0.0]
 
     def place(i):
+        """Assign a row to track `i`: leaves in order, mothers centred.
+
+        Parameters
+        ----------
+        i : int
+            Track id.
+        """
         cs = [c for c in kids.get(i, []) if c in lin.index]
         if not cs:
             y_of[i] = nxt[0]
@@ -73,10 +122,48 @@ def plot_lineage(lineage: pd.DataFrame, root: int | None = None,
 
 def plot_growth(table: pd.DataFrame, dt_s: float, value: str | None = None,
                 track_ids=None, ax=None, log: bool = True):
-    """Size over time for some tracks (log scale shows exponential growth).
+    """Plot the size of some tracks over time.
 
-    Returns:
-        matplotlib Axes.
+    One line per track; a log scale makes exponential growth look
+    linear.
+
+    Parameters
+    ----------
+    table : pd.DataFrame
+        Per-cell table with `track_id`, `t` and the size column (as from
+        `bactothefuture.track_table`).
+    dt_s : float
+        Frame interval in s; the x axis is in minutes.
+    value : str or None, optional
+        Column to plot (default None, `"volume_um3"` if present, else
+        `"area_um2"`).
+    track_ids : iterable of int or None, optional
+        Tracks to draw (default None, all).
+    ax : matplotlib.axes.Axes or None, optional
+        Axes to draw on (default None, a new figure).
+    log : bool, optional
+        Use a log scale on the y axis (default True).
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The axes holding the curves.
+
+    See Also
+    --------
+    plot_lineage : Draw the family tree of the tracks.
+
+    Examples
+    --------
+    >>> import matplotlib
+    >>> matplotlib.use("Agg")
+    >>> import pandas as pd
+    >>> from bactothefuture.viz.plots import plot_growth
+    >>> tab = pd.DataFrame({"track_id": [1, 1, 1], "t": [0, 1, 2],
+    ...                     "volume_um3": [1.0, 1.2, 1.5]})
+    >>> ax = plot_growth(tab, dt_s=60)
+    >>> ax.get_ylabel()
+    'volume_um3'
     """
     plt = require("matplotlib.pyplot")
     col = value or ("volume_um3" if "volume_um3" in table else "area_um2")
@@ -94,14 +181,38 @@ def plot_growth(table: pd.DataFrame, dt_s: float, value: str | None = None,
 
 
 def plot_summary(summary: pd.DataFrame, axes=None):
-    """Cells inside / outside, cumulative exits and speeds over time.
+    """Plot cells inside / outside, cumulative exits and speeds over time.
 
-    Parameters:
-        summary (pd.DataFrame): From
-            :func:`bactothefuture.cluster.summary_per_frame`.
+    The left panel shows cell counts and cumulative exits, the right panel
+    the median speeds inside (drift-corrected) and outside the cluster.
 
-    Returns:
-        array of matplotlib Axes.
+    Parameters
+    ----------
+    summary : pd.DataFrame
+        From `bactothefuture.cluster.summary_per_frame`; needs the columns
+        `time_min`, `n_inside`, `n_outside`, `cum_exits`, `speed_inside`
+        and `speed_outside`.
+    axes : sequence of matplotlib.axes.Axes or None, optional
+        Two axes to draw on (default None, a new figure with two
+        panels).
+
+    Returns
+    -------
+    np.ndarray of matplotlib.axes.Axes
+        The two axes.
+
+    Examples
+    --------
+    >>> import matplotlib
+    >>> matplotlib.use("Agg")
+    >>> import pandas as pd
+    >>> from bactothefuture.viz.plots import plot_summary
+    >>> s = pd.DataFrame({"time_min": [0, 5], "n_inside": [3, 4],
+    ...                   "n_outside": [1, 1], "cum_exits": [0, 1],
+    ...                   "speed_inside": [0.1, 0.2],
+    ...                   "speed_outside": [0.5, 0.4]})
+    >>> len(plot_summary(s))
+    2
     """
     plt = require("matplotlib.pyplot")
     if axes is None:
