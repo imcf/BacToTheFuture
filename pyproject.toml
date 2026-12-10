@@ -93,6 +93,7 @@ markers = ["slow: needs optional deep-learning backends"]
 
 [tool.ruff]
 line-length = 79
+extend-exclude = ["vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "D"]
