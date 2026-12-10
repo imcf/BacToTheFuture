@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="BacToTheFuture icon: flux-capacitor bacterial lineage">
+  <g transform="translate(64, 65)">
+    <!-- Bold Y-shaped lineage conduits -->
+    <g fill="none" stroke-width="4" stroke-linecap="round" stroke-dasharray="5 5">
+      <line x1="0" y1="0" x2="0" y2="42" stroke="#ff5e36"/>
+      <line x1="0" y1="0" x2="-36" y2="-34" stroke="#00c8ff"/>
+      <line x1="0" y1="0" x2="36" y2="-34" stroke="#ffd43b"/>
+    </g>
+
+    <!-- Mother rod (bottom): off-register coral -->
+    <g transform="translate(0, 36)">
+      <rect x="-10" y="-16" width="24" height="36" rx="12" fill="#ff5e36"/>
+      <rect x="-13" y="-19" width="24" height="36" rx="12" fill="none" stroke="#0f172a" stroke-width="3.6"/>
+      <rect x="-11.5" y="-17.5" width="21" height="33" rx="10.5" fill="none" stroke="#faf6ec" stroke-width="1.6"/>
+    </g>
+
+    <!-- Daughter 1 rod (top-left): off-register cyan -->
+    <g transform="translate(-34, -33) rotate(-43)">
+      <rect x="-9.5" y="-15.5" width="22" height="34" rx="11" fill="#00c8ff"/>
+      <rect x="-12.5" y="-18.5" width="22" height="34" rx="11" fill="none" stroke="#0f172a" stroke-width="3.6"/>
+      <rect x="-11" y="-17" width="19" height="31" rx="9.5" fill="none" stroke="#faf6ec" stroke-width="1.6"/>
+    </g>
+
+    <!-- Daughter 2 rod (top-right): off-register golden yellow -->
+    <g transform="translate(34, -33) rotate(43)">
+      <rect x="-9.5" y="-15.5" width="22" height="34" rx="11" fill="#ffd43b"/>
+      <rect x="-12.5" y="-18.5" width="22" height="34" rx="11" fill="none" stroke="#0f172a" stroke-width="3.6"/>
+      <rect x="-11" y="-17" width="19" height="31" rx="9.5" fill="none" stroke="#faf6ec" stroke-width="1.6"/>
+    </g>
+
+    <!-- Lightning bolt at Y-junction -->
+    <polygon points="3,-18 -11,-1 -1,-1 -6,17 13,-4 2,-4" fill="#ffd43b" stroke="#0f172a" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+</svg>

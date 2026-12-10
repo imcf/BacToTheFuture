@@ -8,8 +8,8 @@ copyright: Copyright &copy; 2026 IMCF Basel
 
 theme:
   name: material
-  logo: logo.svg
-  favicon: logo.svg
+  logo: icon.svg
+  favicon: icon.svg
   palette:
   - scheme: default
     primary: indigo

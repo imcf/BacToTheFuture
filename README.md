@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
-  <img src="docs/logo.svg" alt="BacToTheFuture logo: a petri dish with
-  bacteria leaving speed trails" width="480">
+  <img src="docs/logo.svg" alt="BacToTheFuture logo: a flux-capacitor
+  bacterial lineage tree with dividing cells and lightning bolt" width="520">
 </p>
 <!-- markdownlint-enable MD033 MD041 -->
 

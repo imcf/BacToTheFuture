@@ -1,8 +1,8 @@
 # BacToTheFuture
 
 <p align="center">
-  <img src="logo.svg" alt="BacToTheFuture logo: a petri dish with bacteria
-  leaving speed trails" width="360">
+  <img src="logo.svg" alt="BacToTheFuture logo: a flux-capacitor bacterial
+  lineage tree with dividing cells and lightning bolt" width="460">
 </p>
 
 ***1.21 gigawatts of segmentation power.***

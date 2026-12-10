@@ -1,38 +1,98 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160" role="img" aria-label="BacToTheFuture logo: a petri dish with bacteria leaving speed trails">
-  <defs>
-    <radialGradient id="dish" cx="50%" cy="45%" r="60%">
-      <stop offset="0%" stop-color="#1b2a4a"/>
-      <stop offset="100%" stop-color="#0b1222"/>
-    </radialGradient>
-    <linearGradient id="trail" x1="0" x2="1">
-      <stop offset="0%" stop-color="#ff7a18" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#ff7a18" stop-opacity="0.9"/>
-    </linearGradient>
-    <linearGradient id="trail2" x1="0" x2="1">
-      <stop offset="0%" stop-color="#35d0ff" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#35d0ff" stop-opacity="0.9"/>
-    </linearGradient>
-  </defs>
-  <!-- petri dish -->
-  <circle cx="80" cy="80" r="66" fill="url(#dish)" stroke="#9fb3d1" stroke-width="4"/>
-  <circle cx="80" cy="80" r="58" fill="none" stroke="#9fb3d1" stroke-opacity="0.35" stroke-width="2"/>
-  <!-- speed trails -->
-  <rect x="22" y="58" width="52" height="5" rx="2.5" fill="url(#trail)"/>
-  <rect x="30" y="68" width="44" height="3" rx="1.5" fill="url(#trail)"/>
-  <rect x="26" y="96" width="46" height="4" rx="2" fill="url(#trail2)"/>
-  <!-- a rod (dividing) and a coccus pair -->
-  <rect x="74" y="54" width="40" height="18" rx="9" fill="#ffb347" stroke="#ff7a18" stroke-width="2"/>
-  <line x1="94" y1="55" x2="94" y2="71" stroke="#ff7a18" stroke-width="2" stroke-dasharray="3 2"/>
-  <circle cx="84" cy="98" r="9" fill="#7fe3ff" stroke="#35d0ff" stroke-width="2"/>
-  <circle cx="101" cy="98" r="9" fill="#7fe3ff" stroke="#35d0ff" stroke-width="2"/>
-  <!-- track with time ticks -->
-  <path d="M110 118 q12 -8 22 -2" fill="none" stroke="#c8f560" stroke-width="2.5" stroke-linecap="round"/>
-  <circle cx="110" cy="118" r="2.5" fill="#c8f560"/>
-  <circle cx="132" cy="116" r="2.5" fill="#c8f560"/>
-  <!-- wordmark -->
-  <text x="164" y="78" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="800" fill="#ff7a18">Bac</text>
-  <text x="236" y="78" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="300" fill="#4a5a78">To</text>
-  <text x="276" y="78" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="300" fill="#4a5a78">The</text>
-  <text x="164" y="118" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="38" font-weight="800" fill="#35a7d6">Future</text>
-  <text x="166" y="142" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#7a869a">segment · track · grow · escape</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="22 20 662 194" role="img" aria-label="BacToTheFuture logo: a flux-capacitor bacterial lineage tree with dividing cells and lightning bolt">
+  <!-- Open Freeform Risograph Flux Capacitor Lineage -->
+  <g transform="translate(112, 104)">
+    <!-- Subtle halftone accent dots -->
+    <g fill="#7c8ea6" opacity="0.22">
+      <circle cx="-46" cy="-42" r="2.2"/>
+      <circle cx="-30" cy="-54" r="1.8"/>
+      <circle cx="-58" cy="-18" r="1.6"/>
+      <circle cx="46" cy="-42" r="2.2"/>
+      <circle cx="30" cy="-54" r="1.8"/>
+      <circle cx="58" cy="-18" r="1.6"/>
+      <circle cx="0" cy="64" r="2"/>
+      <circle cx="-22" cy="48" r="1.8"/>
+      <circle cx="22" cy="48" r="1.8"/>
+    </g>
+
+    <!-- Y-shaped dashed lineage conduits -->
+    <g fill="none" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="5 5">
+      <line x1="0" y1="0" x2="0" y2="54" stroke="#ff5e36"/>
+      <line x1="0" y1="0" x2="-46" y2="-44" stroke="#00c8ff"/>
+      <line x1="0" y1="0" x2="46" y2="-44" stroke="#eab308"/>
+    </g>
+
+    <!-- Flux Capacitor pulse ticks -->
+    <g stroke-width="2.5" stroke-linecap="round">
+      <line x1="-7" y1="18" x2="7" y2="18" stroke="#ff5e36"/>
+      <line x1="-22" y1="-12" x2="-13" y2="-21" stroke="#00c8ff"/>
+      <line x1="13" y1="-21" x2="22" y2="-12" stroke="#eab308"/>
+    </g>
+
+    <!-- Mother rod (bottom): off-register coral fill + crisp outline -->
+    <g transform="translate(0, 44)">
+      <rect x="-10" y="-17" width="24" height="38" rx="12" fill="#ff5e36"/>
+      <rect x="-13" y="-20" width="24" height="38" rx="12" fill="none" stroke="#0f172a" stroke-width="3.5"/>
+      <rect x="-11.5" y="-18.5" width="21" height="35" rx="10.5" fill="none" stroke="#faf6ec" stroke-width="1.4"/>
+      <line x1="-7" y1="-3" x2="5" y2="-3" stroke="#0f172a" stroke-width="2.5" stroke-dasharray="3 2"/>
+    </g>
+
+    <!-- Daughter 1 rod (top-left): off-register cyan -->
+    <g transform="translate(-44, -42) rotate(-43)">
+      <rect x="-9" y="-16" width="22" height="36" rx="11" fill="#00c8ff"/>
+      <rect x="-12" y="-19" width="22" height="36" rx="11" fill="none" stroke="#0f172a" stroke-width="3.5"/>
+      <rect x="-10.5" y="-17.5" width="19" height="33" rx="9.5" fill="none" stroke="#faf6ec" stroke-width="1.4"/>
+    </g>
+
+    <!-- Daughter 2 rod (top-right): off-register golden yellow -->
+    <g transform="translate(44, -42) rotate(43)">
+      <rect x="-9" y="-16" width="22" height="36" rx="11" fill="#ffd43b"/>
+      <rect x="-12" y="-19" width="22" height="36" rx="11" fill="none" stroke="#0f172a" stroke-width="3.5"/>
+      <rect x="-10.5" y="-17.5" width="19" height="33" rx="9.5" fill="none" stroke="#faf6ec" stroke-width="1.4"/>
+    </g>
+
+    <!-- Hand-drawn lightning bolt at Y-division core -->
+    <polygon points="3,-18 -11,-1 -1,-1 -6,17 13,-4 2,-4" fill="#ffd43b" stroke="#0f172a" stroke-width="2.8" stroke-linejoin="round"/>
+
+    <!-- Schematic time annotations -->
+    <text x="-34" y="48" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="800" fill="#ff5e36">t0</text>
+    <text x="-78" y="-44" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="800" fill="#00c8ff">t1</text>
+    <text x="64" y="-44" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="800" fill="#eab308">t1</text>
+
+    <!-- Scale bar -->
+    <g transform="translate(-74, 84)">
+      <line x1="0" y1="0" x2="36" y2="0" stroke="#7c8ea6" stroke-width="2.4"/>
+      <line x1="0" y1="-4" x2="0" y2="4" stroke="#7c8ea6" stroke-width="2"/>
+      <line x1="36" y1="-4" x2="36" y2="4" stroke="#7c8ea6" stroke-width="2"/>
+      <text x="18" y="-7" text-anchor="middle" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" fill="#7c8ea6">1 µm</text>
+    </g>
+
+    <!-- Crooked Red Dymo Tape Label -->
+    <g transform="translate(40, 82) rotate(-5)">
+      <rect x="-36" y="-11" width="72" height="22" rx="2.5" fill="#e11d48" stroke="#0f172a" stroke-width="2.2"/>
+      <text x="0" y="3.8" text-anchor="middle" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="800" fill="#fff7ed" letter-spacing="0.8">1.21 GW</text>
+    </g>
+  </g>
+
+  <!-- Poster Risograph Wordmark -->
+  <g transform="translate(232, 0)">
+    <g transform="translate(0, 102) skewX(-10)">
+      <text x="5" y="5" font-family="'Inter', 'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="52" font-weight="900" letter-spacing="-1.4" fill="#00c8ff">BacToTheFuture</text>
+      <text x="0" y="0" font-family="'Inter', 'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="52" font-weight="900" letter-spacing="-1.4" fill="#0f172a" stroke="#0f172a" stroke-width="6.5" stroke-linejoin="round">BacToTheFuture</text>
+      <text x="0" y="0" font-family="'Inter', 'Fira Sans', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="52" font-weight="900" letter-spacing="-1.4">
+        <tspan fill="#ff5e36">Bac</tspan><tspan fill="#faf6ec">ToThe</tspan><tspan fill="#ffd43b">Future</tspan>
+      </text>
+    </g>
+
+    <!-- Hand-drafted Lineage Tree + Lightning Divider -->
+    <g stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 132 L180 132 L192 122 L202 142 L214 132 L300 132" stroke="#ff5e36"/>
+      <path d="M300 132 L322 119 L398 119" stroke="#00c8ff"/>
+      <path d="M300 132 L322 145 L398 145" stroke="#ffd43b"/>
+    </g>
+    <circle cx="300" cy="132" r="4.5" fill="#faf6ec" stroke="#0f172a" stroke-width="2"/>
+    <circle cx="400" cy="119" r="4.5" fill="#00c8ff" stroke="#0f172a" stroke-width="2"/>
+    <circle cx="400" cy="145" r="4.5" fill="#ffd43b" stroke="#0f172a" stroke-width="2"/>
+
+    <text x="0" y="170" font-family="'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#7c8ea6" letter-spacing="1.1">FIG. 1 — BACTERIAL TIME-LAPSE SEGMENTATION &amp; TRACKING</text>
+  </g>
 </svg>
