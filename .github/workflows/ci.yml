@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +22,14 @@ jobs:
       - run: pytest -q -m "not slow"
       - name: docstring examples
         run: pytest -q --doctest-modules src
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: check src tests
 
   docs:
     # The deploy workflow only runs on main; catch a broken reference or a

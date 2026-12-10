@@ -65,9 +65,9 @@ bttf = "bactothefuture.cli:main"
 bactothefuture = "bactothefuture.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/lguerard/BacToTheFuture"
+Homepage = "https://github.com/imcf/BacToTheFuture"
 Documentation = "https://imcf.one/BacToTheFuture/"
-Issues = "https://github.com/lguerard/BacToTheFuture/issues"
+Issues = "https://github.com/imcf/BacToTheFuture/issues"
 
 [tool.hatch.version]
 path = "src/bactothefuture/__init__.py"
@@ -82,7 +82,7 @@ path = "README.md"
 
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = 'src="docs/'
-replacement = 'src="https://raw.githubusercontent.com/lguerard/BacToTheFuture/main/docs/'
+replacement = 'src="https://raw.githubusercontent.com/imcf/BacToTheFuture/main/docs/'
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bactothefuture"]
@@ -93,6 +93,15 @@ markers = ["slow: needs optional deep-learning backends"]
 
 [tool.ruff]
 line-length = 79
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
 
 # --------------------------------------------------------------------------
 # pixi: `pixi run test` (core only), `pixi run -e gpu test-all`
