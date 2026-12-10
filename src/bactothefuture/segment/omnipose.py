@@ -265,7 +265,10 @@ def omnipose_jobs(shape, max_jobs: int = 3,
     >>> omnipose_jobs((102, 714, 649)) >= 1
     True
     """
-    import torch
+    try:
+        import torch
+    except ImportError:
+        return 1
 
     if not torch.cuda.is_available():
         return 1
