@@ -4,6 +4,7 @@
 input:
   path: null              # czi / nd2 / lif / ome-tiff / tiff; null = demo
   channel: 0              # channel with the bacteria signal
+  measure_channels: null  # extra channels to quantify, e.g. [1, 2] or {gfp: 1}
   scene: null             # scene / series index (multi-position files)
   voxel_um: null          # [z, y, x] in um if the metadata is missing/wrong
   frames: null            # [start, stop] frames to process; null = all
@@ -21,6 +22,7 @@ preprocess:
 
 segment:
   # threshold | watershed | spots | omnipose | cellpose | stardist | bcm3d
+  # | delta (2D phase contrast)
   method: watershed
   params:                 # passed to load_<method> / segment_<method>
     seed_h_um: 0.1        # watershed: neck depth that splits two cells
@@ -35,7 +37,7 @@ register:
   downsample: 2
 
 track:
-  method: lap             # lap | trackastra | ultrack
+  method: lap             # lap | trackastra | ultrack | delta
   params:
     max_step_um: 3.0      # largest displacement between two frames
     max_gap: 1            # missing frames that may be bridged
@@ -57,3 +59,4 @@ output:
   trackmate: true         # tracks.xml for Fiji > TrackMate
   ctc: true               # Cell Tracking Challenge folder
   tif: true               # masks.tif and tracked.tif
+  report: true            # save qc_summary.png when matplotlib is installed

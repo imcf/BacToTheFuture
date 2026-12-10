@@ -3,6 +3,13 @@
   <img src="docs/logo.svg" alt="BacToTheFuture logo: a flux-capacitor
   bacterial lineage tree with dividing cells and lightning bolt" width="520">
 </p>
+<p align="center">
+  <a href="https://pypi.org/project/bactothefuture/"><img src="https://img.shields.io/pypi/v/bactothefuture?color=ff5e36" alt="PyPI"></a>
+  <a href="https://pypi.org/project/bactothefuture/"><img src="https://img.shields.io/pypi/pyversions/bactothefuture" alt="Python versions"></a>
+  <a href="https://github.com/imcf/BacToTheFuture/actions/workflows/ci.yml"><img src="https://github.com/imcf/BacToTheFuture/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://imcf.one/BacToTheFuture/"><img src="https://img.shields.io/badge/docs-imcf.one-00c8ff" alt="Documentation"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffd43b" alt="License: MIT"></a>
+</p>
 <!-- markdownlint-enable MD033 MD041 -->
 
 # BacToTheFuture
@@ -46,7 +53,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
 | `notebook`   | Jupyter orthogonal slice viewer               |
-| `all`        | everything above                              |
+| `all`        | `io`, `omnipose`, `bcm3d`, `trackastra`, `ultrack`, `eval`, `napari`, `notebook`, `plot` (excludes TF/Py 3.12+ extras `stardist`, `bcm3d-tf`, `cellpose`, `delta`) |
 
 - A CUDA GPU speeds up the deep-learning backends but is never required.
 
@@ -81,6 +88,7 @@ testing (`bttf demo`).
 |                   | birth / division size, doubling time, motility   |
 | `lineage.csv`     | track id, first / last frame, mother             |
 | `per_frame.csv`   | cells inside / outside the colony, exits, speeds |
+| `qc_summary.png`  | optional quick-look QC figure (masks, tree, growth) |
 | `masks.tif`       | per-frame segmentation (ImageJ hyperstack)       |
 | `tracked.tif`     | masks relabelled by track id                     |
 | `tracks.xml`      | TrackMate file (Fiji > Plugins > TrackMate)      |
@@ -97,9 +105,13 @@ colony summaries).
 
 ```bash
 bttf init-config config.yaml    # commented template
-bttf run config.yaml            # full pipeline
+bttf run config.yaml            # full pipeline (--input / --scene / -o)
+bttf batch config.yaml *.tif    # run on many files or scenes
 bttf demo                       # synthetic movie, prints scores
 bttf info movie.czi             # shape, voxel size, channels
+bttf view bttf_output           # open results in napari
+bttf score gt/ pred/            # score masks/lineages against GT
+bttf export-crops img.tif m.tif crops/
 bttf download-bcm3d models      # BCM3D 2.0 trained models
 ```
 

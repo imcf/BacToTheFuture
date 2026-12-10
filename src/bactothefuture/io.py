@@ -161,6 +161,44 @@ def _load_tiff(path: Path):
     return arr, res, names
 
 
+def list_scenes(path) -> list[str]:
+    """Return the scene / series names of a microscopy file.
+
+    Uses `bioio` when installed; falls back to `["0"]` for plain TIFF
+    files.
+
+    Parameters
+    ----------
+    path : str or Path
+        Image file.
+
+    Returns
+    -------
+    list of str
+        Scene identifiers in file order.
+
+    Examples
+    --------
+    >>> import os, tempfile
+    >>> import numpy as np
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.io import list_scenes
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     p = os.path.join(d, "a.tif")
+    ...     bttf.save_tif(p, np.zeros((2, 8, 8), np.uint16), "TYX")
+    ...     len(list_scenes(p)) >= 1
+    True
+    """
+    path = Path(path)
+    try:
+        from bioio import BioImage
+    except ImportError:
+        if path.suffix.lower() not in (".tif", ".tiff"):
+            require("bioio")
+        return ["0"]
+    return list(BioImage(path).scenes)
+
+
 def save_tif(path, data: np.ndarray, axes: str = "TZYX",
              voxel_um=None) -> None:
     """Write an ImageJ-compatible TIFF with axes and voxel size.

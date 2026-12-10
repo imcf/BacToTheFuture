@@ -135,10 +135,13 @@ def test_spots_cocci():
 
 def test_segment_stack_and_registry():
     imgs = np.stack([b.synthetic_cells((64, 64), n=3, seed=s)[0]
-                     for s in range(2)])
+                     for s in range(5)])
     seg = b.get_segmenter("watershed", voxel_um=0.1)
     m = b.segment_stack(imgs, seg, lambda x: b.filter_by_size(x, 20))
     assert m.shape == imgs.shape and m.dtype == np.int32
+    for n in (0, 2, 9):  # frames in parallel: same result, same order
+        assert np.array_equal(b.segment_stack(
+            imgs, seg, lambda x: b.filter_by_size(x, 20), n_jobs=n), m)
     with pytest.raises(ValueError):
         b.get_segmenter("magic")
 

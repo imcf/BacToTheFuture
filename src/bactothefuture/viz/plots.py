@@ -5,6 +5,7 @@
 | `plot_lineage` | Lineage trees, time on x |
 | `plot_growth` | Size of tracks over time |
 | `plot_summary` | Cells inside / outside the cluster, exits, speeds |
+| `plot_qc_summary` | 4-panel quick-look QC figure for a pipeline run |
 
 Needs the optional `matplotlib` package. All functions accept existing
 axes and return the axes they draw on.
@@ -230,3 +231,111 @@ def plot_summary(summary: pd.DataFrame, axes=None):
     axes[1].set_ylabel("median speed (um/min)")
     axes[1].legend()
     return axes
+
+
+def _mip(frame: np.ndarray) -> np.ndarray:
+    """Return a 2D image or max-intensity projection along Z."""
+    arr = np.asarray(frame)
+    return arr.max(axis=0) if arr.ndim == 3 else arr
+
+
+def plot_qc_summary(imgs: np.ndarray, tracked: np.ndarray,
+                    lineage: pd.DataFrame, cells: pd.DataFrame,
+                    dt_s: float = 60.0, summary: pd.DataFrame | None = None,
+                    out_path=None):
+    """Build a 4-panel quick-look QC figure for a pipeline run.
+
+    Top row: first and last frame (max projection in 3D) with segmented
+    cell contours. Bottom row: lineage tree and cell size over time (or
+    per-frame cell counts if no size column is available).
+
+    Parameters
+    ----------
+    imgs : np.ndarray
+        T(Z)YX intensity images.
+    tracked : np.ndarray
+        T(Z)YX tracked label stack.
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+    cells : pd.DataFrame
+        Per-cell measurements table.
+    dt_s : float, optional
+        Frame interval in seconds (default 60.0).
+    summary : pd.DataFrame or None, optional
+        Per-frame colony summary (unused when size curves are drawn).
+    out_path : str or Path or None, optional
+        When given, save the PNG figure to this path and close it
+        (default None).
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The 4-panel figure.
+
+    Examples
+    --------
+    >>> import matplotlib
+    >>> matplotlib.use("Agg")
+    >>> import bactothefuture as bttf
+    >>> from bactothefuture.viz.plots import plot_qc_summary
+    >>> imgs, labs, lin = bttf.synthetic_movie(n_t=3, shape=(32, 32), n=2)
+    >>> cells = bttf.track_table(labs, 0.1)
+    >>> fig = plot_qc_summary(imgs, labs, lin, cells, dt_s=60.0)
+    >>> len(fig.axes)
+    4
+    """
+    from skimage.segmentation import find_boundaries
+
+    plt = require("matplotlib.pyplot")
+    fig, axes = plt.subplots(2, 2, figsize=(11, 8))
+
+    n_t = len(imgs)
+    for ax, idx, title in (
+        (axes[0, 0], 0, f"Frame 0 (n={len(np.unique(tracked[0])) - 1})"),
+        (axes[0, 1], max(0, n_t - 1),
+         (f"Frame {max(0, n_t - 1)} "
+          f"(n={len(np.unique(tracked[max(0, n_t - 1)])) - 1})")),
+    ):
+        im = _mip(imgs[idx])
+        lab = _mip(tracked[idx])
+        ax.imshow(im, cmap="gray")
+        if lab.max(initial=0) > 0:
+            bnd = find_boundaries(lab, mode="outer")
+            overlay = np.zeros((*bnd.shape, 4), dtype=np.float32)
+            overlay[bnd] = (0.0, 0.78, 1.0, 0.9)
+            ax.imshow(overlay)
+        ax.set_title(title, fontsize=10)
+        ax.axis("off")
+
+    if len(lineage):
+        plot_lineage(lineage, dt_s=dt_s, ax=axes[1, 0],
+                     label=len(lineage) <= 40)
+        axes[1, 0].set_title(
+            f"Lineage ({len(lineage)} tracks, "
+            f"{int((lineage.parent > 0).sum())} daughters)", fontsize=10)
+    else:
+        axes[1, 0].text(0.5, 0.5, "No tracks", ha="center", va="center")
+        axes[1, 0].axis("off")
+
+    size_col = ("volume_um3" if "volume_um3" in cells
+                else ("area_um2" if "area_um2" in cells else None))
+    if len(cells) and size_col is not None:
+        plot_growth(cells, dt_s=dt_s, value=size_col, ax=axes[1, 1])
+        axes[1, 1].set_title(f"Track growth ({size_col})", fontsize=10)
+    elif summary is not None and len(summary):
+        axes[1, 1].plot(summary.time_min, summary.n_inside, label="inside")
+        axes[1, 1].plot(summary.time_min, summary.n_outside, label="outside")
+        axes[1, 1].set_xlabel("time (min)")
+        axes[1, 1].set_ylabel("cells")
+        axes[1, 1].legend()
+        axes[1, 1].set_title("Cells per frame", fontsize=10)
+    else:
+        axes[1, 1].text(0.5, 0.5, "No cells measured", ha="center",
+                        va="center")
+        axes[1, 1].axis("off")
+
+    fig.tight_layout()
+    if out_path is not None:
+        fig.savefig(out_path, dpi=150)
+        plt.close(fig)
+    return fig
