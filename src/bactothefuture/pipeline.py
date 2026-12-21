@@ -400,10 +400,6 @@ class Pipeline:
         Pipeline
             `self`.
         """
-        from .labels import fill_holes, filter_by_size, merge_small
-        from .labels import remove_border
-        from .segment import get_segmenter, segment_stack
-
         if self.imgs is None:
             self.load()
         cs = self.cfg["segment"]
@@ -412,6 +408,37 @@ class Pipeline:
         if hit is not None:
             self.masks = hit[0].astype(np.int32)
             return self
+        self.masks = self._segmenter()(self.imgs)
+        if d is not None:
+            import tifffile
+
+            tifffile.imwrite(d / "masks.tif", self.masks)
+        return self
+
+    def _segmenter(self, normalize: bool = False):
+        """Return `fn(imgs) -> masks` with the `segment` settings.
+
+        Used by `segment` and, for TabulaTrack's synthetic context
+        (`segment_synthetic`), on simulated images.
+
+        Parameters
+        ----------
+        normalize : bool, optional
+            Normalise the images first with `preprocess.normalize`
+            (percentiles of the first frame), as `load` does for real
+            images (default False).
+
+        Returns
+        -------
+        callable
+            T(Z)YX images -> T(Z)YX int32 labels, cleaned like `masks`.
+        """
+        from .labels import fill_holes, filter_by_size, merge_small
+        from .labels import remove_border
+        from .preprocess import apply_norm, norm_limits
+        from .segment import get_segmenter, segment_stack
+
+        cs = self.cfg["segment"]
         nd = self.imgs.ndim - 1
         params = dict(cs["params"])
         if cs["method"] in ("watershed", "threshold", "spots"):
@@ -444,12 +471,26 @@ class Pipeline:
                 m = merge_small(m, mn)
             return filter_by_size(m, mn, mx)
 
-        self.masks = segment_stack(self.imgs, seg, post)
-        if d is not None:
-            import tifffile
+        lims = self.cfg["preprocess"]["normalize"]
 
-            tifffile.imwrite(d / "masks.tif", self.masks)
-        return self
+        def run(imgs):
+            """Segment and clean every frame of `imgs`.
+
+            Parameters
+            ----------
+            imgs : np.ndarray
+                T(Z)YX images.
+
+            Returns
+            -------
+            np.ndarray
+                T(Z)YX int32 labels.
+            """
+            if normalize and lims:
+                imgs = apply_norm(imgs, *norm_limits(imgs[0], *lims))
+            return segment_stack(imgs, seg, post)
+
+        return run
 
     def register(self):
         """Estimate drift and shift images and masks (if enabled).
@@ -505,9 +546,17 @@ class Pipeline:
             self.lineage, self.tracked = hit
             self.tracked = self.tracked.astype(np.int32)
             return self
+        params = dict(ct.get("params", {}))
+        if ct["method"] == "tabulatrack":
+            # synthetic context: segment it like the real stack, keep it
+            # in the cache for the next stacks with the same settings
+            if params.pop("segment_synthetic", False):
+                params["segmenter"] = self._segmenter(normalize=True)
+                params.setdefault("cache_key", self.cfg["segment"])
+            if d is not None:
+                params.setdefault("cache", self.cache)
         self.lineage, self.tracked = track(
-            self.masks, self.imgs, ct["method"], self.voxel,
-            **ct.get("params", {}))
+            self.masks, self.imgs, ct["method"], self.voxel, **params)
         if cc:
             self.lineage, self.tracked, n = clean_tracks(
                 self.tracked, self.lineage, self.voxel, **cc)

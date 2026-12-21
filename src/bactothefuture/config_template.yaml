@@ -35,7 +35,9 @@ register:
   downsample: 2
 
 track:
-  method: lap             # lap | trackastra | ultrack
+  method: lap             # lap | trackastra | ultrack | tabulatrack
+  # tabulatrack params: context (auto | bank | path), n_synthetic,
+  #   segment_synthetic, device, model (see docs: Tracking)
   params:
     max_step_um: 3.0      # largest displacement between two frames
     max_gap: 1            # missing frames that may be bridged
