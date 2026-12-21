@@ -143,8 +143,10 @@ def filter_by_size(labels: np.ndarray, min_size: int = 0,
         frames = (labels, out) if stack else ([labels], [out])
         a, b = (sum(np.count_nonzero(sizes(m)[1:]) for m in f)
                 for f in frames)
+        # plain ints: napari's pytest plugin turns other log args (numpy
+        # integers) into strings, which breaks %d
         log.info("size filter [%s, %s]: dropped %d / %d objects",
-                 min_size, max_size, a - b, a)
+                 min_size, max_size, int(a - b), int(a))
     return out
 
 

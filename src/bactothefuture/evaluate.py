@@ -283,7 +283,9 @@ def track_scores(gt_masks, gt_lineage, pred_masks, pred_lineage,
     -------
     dict
         `TRA`, `DET`, `LNK` (1 = perfect), false positive / negative edges
-        and division precision / recall / F1.
+        and division precision / recall / F1. The division scores are
+        left out, with a warning, when the matching of the two
+        segmentations is not one-to-one (traccuracy cannot compute them).
 
     Raises
     ------
@@ -311,8 +313,18 @@ def track_scores(gt_masks, gt_lineage, pred_masks, pred_lineage,
     write_ctc(pred_masks, pred_lineage, w / "pred", "res_track.txt")
     gt = load_ctc_data(str(w / "gt"), str(w / "gt" / "man_track.txt"))
     pr = load_ctc_data(str(w / "pred"), str(w / "pred" / "res_track.txt"))
-    res = run_metrics(gt_data=gt, pred_data=pr, matcher=CTCMatcher(),
-                      metrics=[CTCMetrics(), DivisionMetrics()])
+    try:
+        res = run_metrics(gt_data=gt, pred_data=pr, matcher=CTCMatcher(),
+                          metrics=[CTCMetrics(), DivisionMetrics()])
+    except TypeError as e:
+        # division metrics need a one-to-one matching, which a tracker
+        # that re-segments (e.g. Ultrack merging cells) can break: keep
+        # the CTC metrics, leave the division scores out
+        import warnings
+
+        warnings.warn(f"division metrics skipped: {e}")
+        res = run_metrics(gt_data=gt, pred_data=pr, matcher=CTCMatcher(),
+                          metrics=[CTCMetrics()])
     if isinstance(res, tuple):  # traccuracy >= 0.4: (results, matched)
         res = res[0]
     out = {}

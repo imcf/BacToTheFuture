@@ -23,6 +23,7 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
 | `trackastra` | pretrained transformer on masks and images | `trackastra`, GPU advised |
 | `ultrack` | picks the most consistent cells among candidate segmentations | `ultrack` |
 | `delta` | DeLTA segmentation + tracking U-Nets, 2D phase contrast | `delta` |
+| `tabulatrack` | tabular foundation model scores candidate links from labelled examples, an ILP picks the lineage | `tabulatrack` (Python 3.11-3.12), GPU advised |
 
 - **lap** (no GPU): consecutive frames are matched one-to-one with the
   Hungarian algorithm on centroid distance (`cost="distance"`), mask
@@ -39,6 +40,81 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
   foreground / contour maps automatically.
 - **delta**: segments by itself (`masks` is ignored). Cell ids are made
   unique across mother-machine channels.
+- **tabulatrack**: see [TabulaTrack](#tabulatrack-with-an-automatic-synthetic-context)
+  below.
+
+## TabulaTrack with an automatic synthetic context
+
+[TabulaTrack](https://github.com/royerlab/tabulatrack) turns every
+candidate link between two cells of nearby frames into a table row. A
+pretrained tabular model scores the links from a few hundred *labelled*
+links (the context), with no training, and an integer linear program
+picks a valid lineage; a second classifier flags divisions and cells
+missed for one or two frames are filled in. The default scorer is
+Causilo, the one of TabulaTrack's bacteria preset.
+
+The labelled links decide the quality, and they must have the movie's
+voxel size. With `context: auto` (the default), bactothefuture builds
+them for every stack from the stack itself:
+
+1. a first pass (`first_pass`, LAP by default) and `measure` give the
+   cell radius, length, shape, orientation and density, and the drift,
+   random motion and growth per frame (`synthetic_params`);
+2. `synthetic_from_stack` simulates `n_synthetic` small movies with these
+   settings, spread around them (more motion rather than less), with
+   ground truth;
+3. with `segment_synthetic: true`, the pipeline segments the synthetic
+   images with its own `segment` settings, so the examples hold the same
+   kind of segmentation errors as the real masks (otherwise their perfect
+   labels are used);
+4. the examples are kept in the cache (`output.cache`) and reused by the
+   next stacks that give the same settings.
+
+```yaml
+track:
+  method: tabulatrack
+  params:
+    context: auto            # auto | bank | path to a context GEFF, or a list
+    n_synthetic: 4
+    segment_synthetic: true  # pipeline only: segment them like the stack
+    device: cuda
+    model: causilo           # causilo | tabpfn-v3.5 | catboost | ...
+```
+
+From Python:
+
+```python
+lineage, tracked = bttf.track(masks, imgs, method="tabulatrack",
+                              voxel_um=0.1, device="cuda")
+# or pool the auto context with proofread tracks of real data
+lineage, tracked = bttf.track(masks, imgs, method="tabulatrack",
+                              voxel_um=0.1,
+                              context=["auto", "my_proofread.geff"])
+```
+
+Proofread tracks become a context with
+`tabulatrack.io.from_tracks(labels, images, tracks, out)`. `"bank"` is
+the CTC context bank of the paper: generic (mostly eukaryotic cells) and
+blind to the voxel size, a fallback rather than a choice for bacteria.
+
+Notes:
+
+- Install: `pip install "bactothefuture[tabulatrack]"` (Python 3.11 or
+  3.12) or `pixi run -e tabulatrack ...`; the pixi environment uses
+  PyTorch built for CUDA 13.0 (NVIDIA driver 580 or newer).
+- Causilo downloads its weights (about 140 MB) from Hugging Face on first
+  use, without an account. The weights are licensed for non-commercial
+  research; `model: tabpfn-v3.5` needs a Prior Labs licence key,
+  `model: catboost` downloads nothing but scores less well.
+- A GPU runs the scorer; the ILP solver runs on the CPU (SCIP, or Gurobi
+  if licensed: much faster on large colonies).
+- Prefer isotropic voxels (`preprocess.iso_um`): TabulaTrack measures in
+  voxels. Anisotropic stacks work: the synthetic movies are simulated on
+  cubic voxels and resampled.
+- The synthetic movies move cells independently at random; real biofilms
+  push and expand. Check the result on one annotated crop
+  (`examples/benchmark_tracking.py`, which checks every tracker) before
+  trusting it.
 
 ## Cleaning tracks
 
@@ -67,6 +143,7 @@ track in `parent`:
 | trackastra | its division edges (`graph_to_ctc`) |
 | ultrack | `parent_track_id` of the ILP solution |
 | delta | its lineage, converted to the CTC convention |
+| tabulatrack | division links of the ILP solution |
 
 DeLTA and many mother-machine tools let the mother keep her id after a
 division; `split_at_divisions` converts such lineages so both daughters

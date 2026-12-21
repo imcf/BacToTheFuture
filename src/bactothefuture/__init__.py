@@ -71,8 +71,8 @@ from .preprocess import (apply_norm, norm_limits, normalize,  # noqa: E402
 from .registration import (apply_drift, cluster_drift,  # noqa: E402
                            estimate_drift)
 from .segment import get_segmenter, segment, segment_stack  # noqa: E402
-from .synthetic import (synthetic_cells, synthetic_movie,  # noqa: E402
-                        synthetic_rods)
+from .synthetic import (synthetic_cells, synthetic_from_stack,  # noqa: E402
+                        synthetic_movie, synthetic_params, synthetic_rods)
 # `bttf.track` is the tracking function, which hides the `track`
 # subpackage: its helpers are all exported here as `bttf.<name>`
 from .track import (add_generations, ancestors, children,  # noqa: E402
@@ -106,5 +106,6 @@ __all__ = [
     "division_scores", "track_scores",
     "export_crops",
     "synthetic_cells", "synthetic_rods", "synthetic_movie",
+    "synthetic_params", "synthetic_from_stack",
     "cache_dir", "enable_logging", "Progress", "Steps", "quiet_others",
 ]

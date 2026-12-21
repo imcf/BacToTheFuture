@@ -40,6 +40,52 @@ def test_synthetic_movie_lineage():
         assert present[0] == r.t1 and present[-1] == r.t2
 
 
+def test_synthetic_movie_size_overrides():
+    """`radius` / `length` change the cells; the defaults are unchanged."""
+    ref = b.synthetic_movie(n_t=2, shape=(64, 64), n=2, seed=0)[1]
+    same = b.synthetic_movie(n_t=2, shape=(64, 64), n=2, seed=0,
+                             radius=None, length=None)[1]
+    np.testing.assert_array_equal(ref, same)
+    big = b.synthetic_movie(n_t=2, shape=(64, 64), n=2, seed=0,
+                            radius=7.0, length=30.0)[1]
+    assert (big[0] > 0).sum() > 1.5 * (ref[0] > 0).sum()
+
+
+def test_synthetic_params_recovers_settings():
+    """The estimate from a known movie lands near its settings."""
+    truth = dict(jitter=2.0, growth=0.15, drift=(0.0, 1.0, 0.5))
+    imgs, labs, lin = b.synthetic_movie(n_t=10, shape=(40, 112, 112),
+                                        n=12, seed=3, **truth)
+    p = b.synthetic_params(labs, 0.1, tracked=labs)
+    assert p["kind"] == "rod" and p["n_links"] > 50
+    assert 3.5 < p["radius"] < 6.0  # true radius 4.5 voxels
+    assert 1.2 < p["jitter"] < 3.0
+    assert 0.08 < p["growth"] < 0.25
+    assert abs(p["drift"][1] - 1.0) < 0.6
+    assert p["flat"] < 0.4  # cells lie in-plane (flat=0.1)
+    no_motion = b.synthetic_params(labs, 0.1)
+    assert no_motion["n_links"] == 0 and no_motion["jitter"] == 0.5
+
+
+def test_synthetic_from_stack_anisotropic():
+    """Movies are simulated on cubic voxels and resampled to the input."""
+    imgs, labs, lin = b.synthetic_movie(n_t=6, shape=(36, 96, 96), n=6,
+                                        jitter=1.0, seed=1)
+    sub = labs[:, ::3]  # z voxels 3x larger: (0.3, 0.1, 0.1) um
+    movies = b.synthetic_from_stack(sub, (0.3, 0.1, 0.1), tracked=sub,
+                                    n=3, seed=5)
+    assert len(movies) == 3
+    jit = [m[3]["jitter"] for m in movies]
+    assert jit == sorted(jit) and jit[0] < jit[-1]  # spread around
+    for simg, slab, slin, _ in movies:
+        assert simg.shape == slab.shape
+        assert slab.shape[1] <= 13  # z resampled back to 0.3 um
+        for r in slin.itertuples():
+            present = [t for t in range(len(slab))
+                       if (slab[t] == r.label).any()]
+            assert present[0] == r.t1 and present[-1] == r.t2
+
+
 # -- labels ------------------------------------------------------------------
 def test_filter_and_merge():
     m = np.zeros((20, 20), np.int32)

@@ -1,6 +1,6 @@
 """Tracking: link per-frame masks into tracks with divisions.
 
-`track` is the single entry point: it dispatches to one of four methods
+`track` is the single entry point: it dispatches to one of five methods
 and always returns the same pair, a lineage DataFrame (`label`, `t1`,
 `t2`, `parent`) and T(Z)YX masks relabelled by track id. The module also
 re-exports the lineage helpers (`children`, `ancestors`, `descendants`,
@@ -13,6 +13,7 @@ re-exports the lineage helpers (`children`, `ancestors`, `descendants`,
 | `trackastra` | pretrained transformer (2D / 3D) | `[trackastra]` |
 | `ultrack` | joint segmentation + tracking (ILP) | `[ultrack]` |
 | `delta` | DeLTA U-Nets, 2D phase contrast (own masks) | `[delta]` |
+| `tabulatrack` | tabular model + ILP, synthetic context | `[tabulatrack]` |
 
 Examples
 --------
@@ -36,7 +37,7 @@ from .lineage import (add_generations, ancestors, children, clean_tracks,
                       descendants, filter_tracks, lineage_from_masks,
                       split_at_divisions, to_networkx, validate_lineage)
 
-METHODS = ("lap", "trackastra", "ultrack", "delta")
+METHODS = ("lap", "trackastra", "ultrack", "delta", "tabulatrack")
 
 
 def track(masks: np.ndarray, imgs: np.ndarray | None = None,
@@ -44,7 +45,8 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
     """Track T(Z)YX masks with the chosen method.
 
     Dispatch to `track_lap`, `track_trackastra`, `track_ultrack` (after
-    `labels_to_maps`) or `track_delta`. Optional backends are imported
+    `labels_to_maps`), `track_delta` or `track_tabulatrack`. Optional
+    backends are imported
     only when selected. With `"ultrack"`, the masks are first turned into
     foreground and contour maps; `sigma` (contour smoothing, voxels,
     default 1.0) is taken from `params`. With `"delta"`, the masks are
@@ -56,10 +58,11 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
     masks : np.ndarray
         T(Z)YX labels, unique per frame.
     imgs : np.ndarray or None, optional
-        T(Z)YX images (required by `"trackastra"` and `"delta"`).
+        T(Z)YX images (required by `"trackastra"`, `"delta"` and
+        `"tabulatrack"`).
     method : str, optional
-        One of `METHODS`: `"lap"`, `"trackastra"`, `"ultrack"` or
-        `"delta"` (default `"lap"`).
+        One of `METHODS`: `"lap"`, `"trackastra"`, `"ultrack"`,
+        `"delta"` or `"tabulatrack"` (default `"lap"`).
     voxel_um : float or sequence of float, optional
         Voxel size in um, one value or one per axis (default 1.0).
     **params
@@ -75,8 +78,8 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
     Raises
     ------
     ValueError
-        If `method` is unknown, or `imgs` is missing for `"trackastra"`
-        or `"delta"`.
+        If `method` is unknown, or `imgs` is missing for `"trackastra"`,
+        `"delta"` or `"tabulatrack"`.
 
     See Also
     --------
@@ -119,6 +122,12 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
             params["config"] = delta_config(params.pop("presets", "2D"),
                                             **ov)
         return track_delta(imgs, **params)
+    if method == "tabulatrack":
+        from .tabulatrack import track_tabulatrack
+
+        if imgs is None:
+            raise ValueError("TabulaTrack needs the images (imgs=...)")
+        return track_tabulatrack(imgs, masks, voxel_um, **params)
     raise ValueError(f"unknown method {method!r}; choose from {METHODS}")
 
 

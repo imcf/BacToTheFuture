@@ -49,6 +49,12 @@ trackastra = ["trackastra"]
 # here, install delta-microscopy[torch-gpu] yourself for CUDA
 delta = ["delta-microscopy[torch-cpu]>=3; python_version >= '3.12'"]
 ultrack = ["ultrack>=0.7"]
+# TabulaTrack (Python 3.11-3.12, pins its own stack) with the Causilo
+# scorer of its bacteria preset; Causilo needs torch >= 2.13
+tabulatrack = [
+    "tabulatrack>=0.1,<0.2; python_version >= '3.11' and python_version < '3.13'",
+    "causilo==1.0.3; python_version >= '3.11' and python_version < '3.13'",
+]
 eval = ["traccuracy>=0.4"]
 napari = ["napari[all]", "magicgui"]
 notebook = ["ipywidgets>=8", "matplotlib>=3.7"]
@@ -149,6 +155,26 @@ bioio-tifffile = "*"
 [tool.pixi.feature.gpu.target.win-64.pypi-dependencies]
 dbscan = { path = "vendor/dbscan-shim" }
 
+# TabulaTrack: its own environment, as it pins tabpfn / tracksdata / hoct
+# and Causilo needs torch >= 2.13 (CUDA 13.0 wheels: NVIDIA driver >= 580)
+[tool.pixi.feature.tabulatrack.pypi-dependencies]
+torch = { version = ">=2.13", index = "https://download.pytorch.org/whl/cu130" }
+tabulatrack = ">=0.1,<0.2"
+causilo = "==1.0.3"
+catboost = "*"  # no-download scorer, used by the tests
+trackastra = "*"  # optional first pass / comparison
+traccuracy = ">=0.4"
+h5py = "*"  # BCM3D (PyTorch port)
+bioio = "*"
+bioio-czi = "*"
+bioio-nd2 = "*"
+bioio-lif = "*"
+bioio-ome-tiff = "*"
+bioio-tifffile = "*"
+
+[tool.pixi.feature.tabulatrack.tasks]
+test-tabulatrack = "pytest -q tests/test_tabulatrack.py"
+
 [tool.pixi.feature.docs.pypi-dependencies]
 zensical = ">=0.0.72"
 mkdocstrings = { version = ">=0.24", extras = ["python"] }
@@ -161,6 +187,7 @@ doctest = "pytest -q --doctest-modules src"
 [tool.pixi.environments]
 default = ["test"]
 gpu = ["test", "dev", "gpu"]
+tabulatrack = ["test", "dev", "tabulatrack"]
 docs = ["test", "docs"]
 
 [tool.pixi.tasks]
