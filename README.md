@@ -43,6 +43,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `trackastra` | Trackastra transformer tracking               |
 | `delta`      | DeLTA 2D segmentation + tracking (Py >= 3.12) |
 | `ultrack`    | Ultrack joint segmentation + tracking         |
+| `tabulatrack`| TabulaTrack + Causilo tracking (Py 3.11-3.12) |
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
 | `notebook`   | Jupyter orthogonal slice viewer               |
@@ -216,6 +217,11 @@ and drops border cells.
 - **delta**: DeLTA's segmentation + tracking U-Nets on 2D phase-contrast
   movies (it segments by itself; `masks` is ignored). Cell ids are made
   unique across mother-machine channels.
+- **tabulatrack**: a tabular foundation model scores candidate links
+  from labelled examples and an ILP picks the lineage. With
+  `context: auto`, the examples are synthetic movies simulated to look
+  like each stack (cell size, density, motion, growth), optionally
+  segmented like the real data (`segment_synthetic: true`).
 - **clean_tracks** rejects implausible divisions (volume not conserved,
   unequal daughters, too soon after the last division) and closes gaps.
 
@@ -230,6 +236,7 @@ each track in `parent`:
 | trackastra | its division edges (`graph_to_ctc`)                  |
 | ultrack    | `parent_track_id` of the ILP solution                |
 | delta      | its lineage, converted to the CTC convention         |
+| tabulatrack| division links of the ILP solution                   |
 
 DeLTA (and many mother-machine tools) let the mother keep her id after a
 division; `split_at_divisions` converts such lineages so both daughters
