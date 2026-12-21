@@ -1,24 +1,46 @@
-"""Compare trackers on an annotated crop: LAP, Trackastra, TabulaTrack.
+"""Check every tracker on the same masks and score it against ground truth.
 
-Every tracker links the same masks, so only the linking is compared;
-traccuracy scores the result against Cell Tracking Challenge ground truth
-(TRA, link accuracy LNK, division F1).
+All trackers link the same masks, so only the linking is compared;
+traccuracy scores each result against Cell Tracking Challenge ground
+truth: TRA, link accuracy (LNK), wrong / missed links, division F1.
 
-Run in the TabulaTrack environment, on your data::
+| tracker | what runs |
+| --- | --- |
+| `lap` | LAP with the pipeline defaults (3 um steps, 1-frame gaps) |
+| `lap_auto` | LAP, steps up to 1.5 median cell lengths |
+| `trackastra` | Trackastra, pretrained "ctc" model |
+| `ultrack` | Ultrack on maps made from the masks |
+| `tabulatrack` | TabulaTrack, synthetic context made from the stack |
+| `tabulatrack_bank` | TabulaTrack, generic CTC context bank |
 
-    pixi run -e tabulatrack python examples/benchmark_tabulatrack.py \
+DeLTA is left out: it segments 2D phase contrast by itself, so it cannot
+link the same masks. Backends that are not installed are skipped; no
+single environment has them all (`pixi run -e gpu` has Trackastra and
+Ultrack, `pixi run -e tabulatrack` has Trackastra and TabulaTrack).
+
+Your annotated crop::
+
+    pixi run -e tabulatrack python examples/benchmark_tracking.py \
         --images crop_imgs.tif --masks crop_masks.tif --gt crop_GT/TRA \
-        --voxel 0.1 0.1 0.1 --device cuda
+        --voxel 0.1 0.1 0.1
 
-`--gt` is a CTC folder (`man_trackNNN.tif` or `maskNNN.tif` and
+`--gt` is a CTC folder (`man_trackNNN.tif` or `maskNNN.tif` frames and
 `man_track.txt`), e.g. tracks corrected in napari and saved with
-`bttf.write_ctc(masks, lineage, folder, "man_track.txt")`. Without
-`--images`, a synthetic 3D movie with ground truth is used (a smoke test,
-not a benchmark).
+`bttf.write_ctc(tracked, lineage, folder, "man_track.txt")`; `--masks`
+are the masks to link (e.g. your BCM3D segmentation of the crop).
+
+Without `--images`, synthetic 3D movies with ground truth are used
+(`--scenarios easy hard`; the masks are the true labels with shuffled
+ids). They check that every tracker runs and give a first comparison,
+not a verdict on real data.
 """
+
+from __future__ import annotations
 
 import argparse
 import time
+import traceback
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -27,16 +49,32 @@ import tifffile
 import bactothefuture as bttf
 from bactothefuture.evaluate import track_scores
 
-METHODS = {
-    "lap": dict(method="lap", max_step_um=1.5, max_gap=1),
-    "trackastra": dict(method="trackastra"),
-    "tabulatrack": dict(method="tabulatrack"),  # auto synthetic context
-    "tabulatrack_bank": dict(method="tabulatrack", context="bank"),
+TRACKERS = ("lap", "lap_auto", "trackastra", "ultrack", "tabulatrack",
+            "tabulatrack_bank")
+
+# synthetic movies: 0.1 um voxels, rods ~0.9 um wide
+SCENARIOS = {
+    "easy": dict(jitter=2.0),  # random motion ~0.2 um per frame
+    "hard": dict(jitter=4.0),  # ~ a cell radius per frame
 }
+VOXEL_SYNTH = 0.1
 
 
 def shuffled(labs: np.ndarray, seed: int = 0) -> np.ndarray:
-    """Give every frame random ids, as a segmentation would."""
+    """Give every frame random ids, as a segmentation would.
+
+    Parameters
+    ----------
+    labs : np.ndarray
+        T(Z)YX labels by track id.
+    seed : int, optional
+        Random seed (default 0).
+
+    Returns
+    -------
+    np.ndarray
+        Same objects, ids shuffled per frame.
+    """
     rng = np.random.default_rng(seed)
     out = np.zeros_like(labs)
     for t, f in enumerate(labs):
@@ -47,53 +85,142 @@ def shuffled(labs: np.ndarray, seed: int = 0) -> np.ndarray:
     return out
 
 
+def tracker_args(name: str, masks: np.ndarray, voxel, device: str):
+    """Return `(method, params)` of a tracker for `bttf.track`.
+
+    Parameters
+    ----------
+    name : str
+        One of `TRACKERS`.
+    masks : np.ndarray
+        Masks to link (for the LAP step estimate).
+    voxel : float or tuple
+        Voxel size in um.
+    device : str
+        Torch device of the GPU trackers.
+
+    Returns
+    -------
+    tuple
+        Method name and its options.
+    """
+    if name == "lap":
+        return "lap", dict(max_step_um=3.0, max_gap=1)
+    if name == "lap_auto":
+        first = next(f for f in masks if f.any())
+        length = float(np.median(bttf.measure(first, voxel).length_um))
+        return "lap", dict(max_step_um=1.5 * length, max_gap=1)
+    if name == "trackastra":
+        return "trackastra", dict(device=device)
+    if name == "ultrack":
+        return "ultrack", {}
+    if name == "tabulatrack":
+        return "tabulatrack", dict(device=device)
+    if name == "tabulatrack_bank":
+        return "tabulatrack", dict(device=device, context="bank")
+    raise ValueError(f"unknown tracker {name!r}")
+
+
+def datasets(a):
+    """Yield `(name, imgs, masks, gt_masks, gt_lineage, voxel)`.
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Command-line arguments.
+
+    Yields
+    ------
+    tuple
+        One dataset at a time.
+    """
+    if a.images:
+        voxel = a.voxel[0] if len(a.voxel) == 1 else tuple(a.voxel)
+        gt_masks, gt_lin = bttf.read_ctc(a.gt)
+        yield (Path(a.images).stem, tifffile.imread(a.images),
+               tifffile.imread(a.masks).astype(np.int32), gt_masks, gt_lin,
+               voxel)
+        return
+    for sc in a.scenarios:
+        for seed in range(a.n_movies):
+            imgs, labs, lin = bttf.synthetic_movie(
+                n_t=a.frames, shape=(32, 96, 96), n=12, growth=0.12,
+                drift=(0.0, 1.0, 0.5), seed=100 + seed, **SCENARIOS[sc])
+            yield (f"{sc}_{seed}", imgs, shuffled(labs, seed), labs, lin,
+                   VOXEL_SYNTH)
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(
+        description="Check every tracker against ground truth.")
     ap.add_argument("--images", help="T(Z)YX images (TIFF)")
     ap.add_argument("--masks", help="T(Z)YX labels to link (TIFF)")
     ap.add_argument("--gt", help="CTC ground-truth folder")
     ap.add_argument("--voxel", type=float, nargs="+", default=[0.1],
-                    help="voxel size in um, one value or z y x")
-    ap.add_argument("--methods", nargs="+", default=list(METHODS),
-                    choices=list(METHODS))
+                    help="voxel size in um: one value or z y x")
+    ap.add_argument("--trackers", nargs="+", default=list(TRACKERS),
+                    choices=TRACKERS)
+    ap.add_argument("--scenarios", nargs="+", default=list(SCENARIOS),
+                    choices=list(SCENARIOS), help="synthetic data only")
+    ap.add_argument("--n-movies", type=int, default=2,
+                    help="synthetic movies per scenario")
+    ap.add_argument("--frames", type=int, default=12,
+                    help="frames per synthetic movie")
     ap.add_argument("--device", default="cuda")
-    ap.add_argument("--out", default="benchmark_tracking.csv")
+    ap.add_argument("--out", default="benchmark_tracking",
+                    help="output folder (scores.csv, CTC files)")
     a = ap.parse_args()
+    if a.images and not (a.masks and a.gt):
+        ap.error("--images needs --masks and --gt")
 
-    if a.images:
-        imgs = tifffile.imread(a.images)
-        masks = tifffile.imread(a.masks).astype(np.int32)
-        gt_masks, gt_lin = bttf.read_ctc(a.gt)
-    else:
-        imgs, gt_masks, gt_lin = bttf.synthetic_movie(
-            n_t=10, shape=(32, 96, 96), n=10, jitter=3.0,
-            drift=(0, 1, 0.5), growth=0.15, seed=42)
-        masks = shuffled(gt_masks)
-    voxel = a.voxel[0] if len(a.voxel) == 1 else tuple(a.voxel)
+    out = Path(a.out)
+    rows, skipped = [], {}
+    for name, imgs, masks, gt_masks, gt_lin, voxel in datasets(a):
+        for tr in a.trackers:
+            if tr in skipped:
+                continue
+            method, params = tracker_args(tr, masks, voxel, a.device)
+            row = dict(data=name, tracker=tr)
+            t0 = time.perf_counter()
+            try:
+                lin, tracked = bttf.track(masks, imgs, method, voxel,
+                                          **params)
+                row["seconds"] = round(time.perf_counter() - t0, 1)
+                problems = bttf.validate_lineage(lin, tracked)
+                row["lineage_problems"] = len(problems)
+                row.update(track_scores(gt_masks, gt_lin, tracked, lin,
+                                        work_dir=out / "ctc" / name / tr))
+            except ImportError as e:  # backend not in this environment
+                skipped[tr] = str(e)
+                print(f"skip {tr}: {e}")
+                continue
+            except Exception as e:  # keep going, report the failure
+                traceback.print_exc()
+                row["error"] = repr(e)[:200]
+            rows.append(row)
+            shown = {k: (round(v, 3) if isinstance(v, float) else v)
+                     for k, v in row.items()
+                     if k in ("seconds", "TRA", "LNK", "Division F1",
+                              "error")}
+            print(name, tr, shown, flush=True)
 
-    rows = []
-    for name in a.methods:
-        params = dict(METHODS[name])
-        method = params.pop("method")
-        if method in ("trackastra", "tabulatrack"):
-            params["device"] = a.device
-        t0 = time.perf_counter()
-        try:
-            lin, tracked = bttf.track(masks, imgs, method, voxel, **params)
-        except ImportError as e:  # backend not installed here
-            print(f"{name}: skipped ({e})")
-            continue
-        secs = time.perf_counter() - t0
-        s = track_scores(gt_masks, gt_lin, tracked, lin,
-                         work_dir=f"ctc_eval/{name}")
-        rows.append(dict(method=name, seconds=round(secs, 1), **s))
-        print(name, {k: round(v, 3) for k, v in rows[-1].items()
-                     if isinstance(v, float)})
     df = pd.DataFrame(rows)
-    df.to_csv(a.out, index=False)
-    cols = ["method", "TRA", "LNK", "fp_edges", "fn_edges", "Division F1",
-            "seconds"]
-    print(df[[c for c in cols if c in df]].to_string(index=False))
+    out.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out / "scores.csv", index=False)
+    cols = [c for c in ("TRA", "LNK", "fp_edges", "fn_edges",
+                        "Division F1", "lineage_problems", "seconds")
+            if c in df]
+    group = df.data.str.rsplit("_", n=1).str[0] if not a.images else df.data
+    print("\nMean per tracker" + ("" if a.images else " and scenario") + ":")
+    print(df.groupby([group, "tracker"], sort=False)[cols]
+          .mean(numeric_only=True).round(3).to_string())
+    if "error" in df and df.error.notna().any():
+        print("\nFailures:")
+        print(df[df.error.notna()][["data", "tracker", "error"]]
+              .to_string(index=False))
+    for tr, why in skipped.items():
+        print(f"skipped {tr}: {why}")
+    print(f"\nscores: {out / 'scores.csv'}")
 
 
 if __name__ == "__main__":

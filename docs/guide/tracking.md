@@ -113,7 +113,8 @@ Notes:
   cubic voxels and resampled.
 - The synthetic movies move cells independently at random; real biofilms
   push and expand. Check the result on one annotated crop
-  (`examples/benchmark_tabulatrack.py`) before trusting it.
+  (`examples/benchmark_tracking.py`, which checks every tracker) before
+  trusting it.
 
 ## Cleaning tracks
 
