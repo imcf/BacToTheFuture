@@ -549,7 +549,7 @@ class Pipeline:
         params = dict(ct.get("params", {}))
         if ct["method"] == "tabulatrack":
             # synthetic context: segment it like the real stack, keep it
-            # in the cache for the next stacks with the same settings
+            # in the cache for the next run on this stack
             if params.pop("segment_synthetic", False):
                 params["segmenter"] = self._segmenter(normalize=True)
                 params.setdefault("cache_key", self.cfg["segment"])
