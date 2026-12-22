@@ -77,9 +77,11 @@ testing (`bttf demo`).
 |-------------------|--------------------------------------------------|
 | `cells.csv`       | one row per cell and frame: position (um), size, |
 |                   | length, width, orientation, shape class,         |
-|                   | intensity, speed, growth rate, cluster, exit     |
+|                   | intensity, speed, growth rate, cluster, exit,    |
+|                   | old and new pole                                 |
 | `tracks.csv`      | one row per track: generation, cell cycle,       |
-|                   | birth / division size, doubling time, motility   |
+|                   | birth / division size, doubling time, motility,  |
+|                   | age of the poles, daughter type (old / new pole) |
 | `lineage.csv`     | track id, first / last frame, mother             |
 | `per_frame.csv`   | cells inside / outside the colony, exits, speeds |
 | `masks.tif`       | per-frame segmentation (ImageJ hyperstack)       |
@@ -155,6 +157,7 @@ bactothefuture/
 ├── measure.py       size, length, width, orientation, skeleton length,
 │                    intensities, shape classes
 ├── growth.py        growth rates, doubling times, cell cycles
+├── poles.py         old and new poles of rods, and their age
 ├── motion.py        speeds, MSD, persistence, straightness
 ├── cluster.py       colony membership, exits, sparse escape tracking
 ├── flow.py          speeds from optical flow (no tracking needed)
@@ -253,6 +256,8 @@ generation and founder; `cells.csv` carries `parent`, `generation` and
 - **Growth**: exponential fits of size over time per track
   (`growth_rates`), rolling instantaneous rates, population growth, and
   cell-cycle tables with birth / division sizes for adder / sizer tests.
+- **Poles**: old and new pole of every rod, followed through the divisions,
+  with their age and a confidence (`track_poles`).
 - **Motility**: per-step speeds (optionally relative to the colony),
   mean squared displacement with anomalous exponent, path length and
   straightness.

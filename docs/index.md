@@ -60,6 +60,7 @@ bttf`):
 | Track, with divisions and gap closing | `track`, `clean_tracks` |
 | Measure every cell in every frame | `measure_stack`, `track_table`, `classify_shape` |
 | Growth rates and cell cycles | `growth_rates`, `cell_cycles` |
+| Old and new poles, and their age | `track_poles`, `cell_poles` |
 | Speeds, MSD, persistence | `add_motion`, `msd`, `track_motility` |
 | Colony membership and escape events | `cluster_labels`, `escape_tracks`, `flow_cell_speeds` |
 | Score against hand-corrected crops | `seg_scores`, `division_scores`, `track_scores` |

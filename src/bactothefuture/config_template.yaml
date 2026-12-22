@@ -51,6 +51,7 @@ analysis:
   link_um: 1.0            # cells closer than this form a cluster; null=off
   growth: true            # growth rates, cell cycles
   motility: true          # path length, straightness, speeds
+  poles: true             # old and new pole of every rod, and their age
   skeleton: false         # centre-line length (curved cells, filaments)
 
 output:
