@@ -81,7 +81,7 @@ def push_apart(center, direction, length, radius, n_iter: int = 100):
 
 def biofilm(n_t: int = 10, n: int = 36, doubling_min: float = 45.0,
             dt_min: float = 10.0, shape=(72, 190, 190), noise: float = 0.07,
-            seed: int = 0):
+            seed: int = 0, return_poles: bool = False):
     """Simulate the biofilm.
 
     Parameters
@@ -100,6 +100,8 @@ def biofilm(n_t: int = 10, n: int = 36, doubling_min: float = 45.0,
         Image noise, relative to the brightness of a cell (default 0.07).
     seed : int, optional
         Random seed (default 0).
+    return_poles : bool, optional
+        Also return the true cell poles (default False).
 
     Returns
     -------
@@ -109,6 +111,11 @@ def biofilm(n_t: int = 10, n: int = 36, doubling_min: float = 45.0,
         TZYX uint16, by track id.
     lineage : pd.DataFrame
         Columns `label`, `t1`, `t2`, `parent`.
+    poles : pd.DataFrame
+        Only with `return_poles`. Per cell and frame: `track_id`, `t`, the
+        old and new pole in um (named as in `bttf.track_poles`) and
+        `daughter`, the pole inherited from the mother. The poles of the
+        cells of the first frame are arbitrary.
     """
     g = np.random.default_rng(seed)
     size = np.array(shape, float)
@@ -126,6 +133,10 @@ def biofilm(n_t: int = 10, n: int = 36, doubling_min: float = 45.0,
     bright = g.lognormal(0, 0.3, n)
     ids = list(range(1, n + 1))
     parent = dict.fromkeys(ids, 0)
+    # side of the old pole along `direction`, and pole of the mother
+    old_side = dict.fromkeys(ids, 1)
+    daughter = dict.fromkeys(ids)
+    poles = []
     drift = np.zeros(3)
     center, direction = push_apart(center, direction, length, radius, 150)
 
@@ -154,6 +165,10 @@ def biofilm(n_t: int = 10, n: int = 36, doubling_min: float = 45.0,
                     off = side * (length[i] / 2 - new / 2) * direction[i]
                     tilt = unit(direction[i] + g.normal(0, 0.12, 3))
                     parent[len(parent) + 1] = cid
+                    # cut in the middle: the outer tip is the old one
+                    old_side[len(parent)] = side
+                    daughter[len(parent)] = (
+                        "old_pole" if side == old_side[cid] else "new_pole")
                     cells.append((len(parent), center[i] + off, tilt,
                                   radius[i], new,
                                   g.normal(DIVISION_LENGTH, 3),
@@ -163,6 +178,7 @@ def biofilm(n_t: int = 10, n: int = 36, doubling_min: float = 45.0,
                 a = g.uniform(0, 2 * np.pi)
                 far = 1.15 * np.linalg.norm(center[:, 1:] - mid, axis=1).max()
                 parent[len(parent) + 1] = 0
+                old_side[len(parent)], daughter[len(parent)] = 1, None
                 cells.append((len(parent),
                               np.r_[8, mid + far * np.array([np.sin(a),
                                                              np.cos(a)])],
@@ -178,13 +194,22 @@ def biofilm(n_t: int = 10, n: int = 36, doubling_min: float = 45.0,
             draw_capsule(labs[t], center[i] + drift, direction[i], length[i],
                          radius[i], cid, overwrite=False)
             gain[cid] = bright[i] * g.lognormal(0, 0.06)
+            half = (length[i] / 2 + radius[i]) * old_side[cid] * direction[i]
+            here = center[i] + drift
+            poles.append((cid, t, *(here + half) * VOXEL_UM,
+                          *(here - half) * VOXEL_UM, daughter[cid]))
         depth = np.exp(-np.arange(shape[0]) / 50)[:, None, None]
         img = gain[labs[t]] * depth * 0.97 ** t
         img = ndi.gaussian_filter(img, (2.8, 1.2, 1.2)) + 0.05
         imgs[t] = img + g.normal(0, noise, shape) * np.sqrt(img + 0.1)
     lin = pd.DataFrame([(i, 0, 0, p) for i, p in parent.items()],
                        columns=["label", "t1", "t2", "parent"])
-    return imgs * 3000 + 200, labs, _present_lineage(labs, lin)
+    out = imgs * 3000 + 200, labs, _present_lineage(labs, lin)
+    if not return_poles:
+        return out
+    return *out, pd.DataFrame(poles, columns=[
+        "track_id", "t", "old_pole_z", "old_pole_y", "old_pole_x",
+        "new_pole_z", "new_pole_y", "new_pole_x", "daughter"])
 
 
 def main():
