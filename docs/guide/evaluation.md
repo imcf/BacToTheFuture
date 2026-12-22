@@ -40,6 +40,12 @@ masks and lineage, for quick regression tests:
 
 ```python
 imgs, truth, true_lineage = bttf.synthetic_movie(n_t=10, n=8, growth=0.2)
+
+# closer to a real colony: cells of all ages that touch, push each other
+# and differ in brightness
+imgs, truth, true_lineage = bttf.synthetic_movie(
+    n_t=10, shape=(48, 160, 160), n=30, phase="random", spacing=11,
+    push=True, brightness=0.3)
 ```
 
 `bttf demo` runs the whole pipeline on such a movie and prints the scores.

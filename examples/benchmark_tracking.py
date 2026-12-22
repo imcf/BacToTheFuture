@@ -30,8 +30,8 @@ Your annotated crop::
 are the masks to link (e.g. your BCM3D segmentation of the crop).
 
 Without `--images`, synthetic 3D movies with ground truth are used
-(`--scenarios easy hard`; the masks are the true labels with shuffled
-ids). They check that every tracker runs and give a first comparison,
+(`--scenarios easy hard colony`; the masks are the true labels with
+shuffled ids). They check that every tracker runs and give a first comparison,
 not a verdict on real data.
 """
 
@@ -56,6 +56,9 @@ TRACKERS = ("lap", "lap_auto", "trackastra", "ultrack", "tabulatrack",
 SCENARIOS = {
     "easy": dict(jitter=2.0),  # random motion ~0.2 um per frame
     "hard": dict(jitter=4.0),  # ~ a cell radius per frame
+    # touching cells of all ages that push each other and vary in brightness
+    "colony": dict(jitter=1.5, phase="random", push=True, spacing=11.0,
+                   brightness=0.3),
 }
 VOXEL_SYNTH = 0.1
 

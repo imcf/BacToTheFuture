@@ -49,26 +49,30 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
 candidate link between two cells of nearby frames into a table row. A
 pretrained tabular model scores the links from a few hundred *labelled*
 links (the context), with no training, and an integer linear program
-picks a valid lineage; a second classifier flags divisions and cells
-missed for one or two frames are filled in. The default scorer is
-Causilo, the one of TabulaTrack's bacteria preset.
+picks a valid lineage; a second classifier flags divisions. The default
+scorer is Causilo, the one of TabulaTrack's bacteria preset. That preset
+does not bridge missing frames: `clean.max_gap` does, after the tracking.
 
 The labelled links decide the quality, and they must have the movie's
 voxel size. With `context: auto` (the default), bactothefuture builds
 them for every stack from the stack itself:
 
 1. a first pass (`first_pass`, LAP by default) and `measure` give the
-   cell radius, length, shape, orientation and density, and the drift,
-   random motion and growth per frame (`synthetic_params`);
+   cell radius, length, shape, orientation and spacing, the drift, random
+   motion and growth per frame, and the brightness levels, cell-to-cell
+   variation and noise of the images (`synthetic_params`);
 2. `synthetic_from_stack` simulates `n_synthetic` small movies with these
    settings, spread around them (more motion rather than less), with
-   ground truth;
+   ground truth. The first cells are of all ages, so there are divisions
+   to learn from even in a short movie, cells push each other as the
+   colony grows, and the movies are spread over the duration of the stack;
 3. with `segment_synthetic: true`, the pipeline segments the synthetic
    images with its own `segment` settings, so the examples hold the same
    kind of segmentation errors as the real masks (otherwise their perfect
    labels are used);
-4. the examples are kept in the cache (`output.cache`) and reused by the
-   next stacks that give the same settings.
+4. the examples are kept in the cache (`output.cache`) for the next run
+   on the same stack. Another stack never measures exactly the same, so it
+   gets its own.
 
 ```yaml
 track:
@@ -108,13 +112,22 @@ Notes:
   `model: catboost` downloads nothing but scores less well.
 - A GPU runs the scorer; the ILP solver runs on the CPU (SCIP, or Gurobi
   if licensed: much faster on large colonies).
+- The drift between two frames is measured on the area covered by the
+  cells, not on their centroids as in TabulaTrack itself, which a wave of
+  divisions misleads. It does not help with a colony that expands. Set
+  `register.enabled: true` when the stage moves by more than a few cells
+  between frames.
 - Prefer isotropic voxels (`preprocess.iso_um`): TabulaTrack measures in
   voxels. Anisotropic stacks work: the synthetic movies are simulated on
   cubic voxels and resampled.
-- The synthetic movies move cells independently at random; real biofilms
-  push and expand. Check the result on one annotated crop
-  (`examples/benchmark_tracking.py`, which checks every tracker) before
-  trusting it.
+- With `context: auto` the scorer sees position, size and shape, not
+  brightness: simulated cells keep a steadier brightness than real ones,
+  and the scorer then trusts it too much. `use_intensity: true` turns it
+  back on; with other examples (`bank` or your own) it is on.
+- Examples are only as good as the simulator (straight capsules, no
+  twitching, no cells leaving or joining). Check the result on one
+  annotated crop (`examples/benchmark_tracking.py`, which checks every
+  tracker) before trusting it.
 
 ## Cleaning tracks
 
