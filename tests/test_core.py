@@ -86,6 +86,126 @@ def test_synthetic_from_stack_anisotropic():
             assert present[0] == r.t1 and present[-1] == r.t2
 
 
+def n_divisions(lin) -> int:
+    """Count the mothers with two daughters."""
+    return int((lin[lin.parent > 0].parent.value_counts() == 2).sum())
+
+
+def test_synthetic_movie_random_phase():
+    """Cells of all ages: divisions from the first frames on."""
+    kw = dict(n_t=6, shape=(192, 192), n=16, growth=0.1, seed=0)
+    assert n_divisions(b.synthetic_movie(**kw)[2]) == 0  # all newborn
+    for kind in ("rod", "coccus"):
+        lin = b.synthetic_movie(phase="random", kind=kind, **kw)[2]
+        assert n_divisions(lin) >= 3
+        assert lin[lin.parent > 0].t1.nunique() > 1  # not all together
+    with pytest.raises(ValueError, match="phase"):
+        b.synthetic_movie(phase="old")
+
+
+def test_push_apart_separates_overlapping_cells():
+    """Overlapping rods end up apart, whole, and hardly displaced."""
+    from bactothefuture.synthetic import _Cell, _push_apart, draw_capsule
+
+    rng = np.random.default_rng(0)
+    pos = rng.uniform(20, 40, (12, 3))
+    cells = [_Cell(i + 1, p, d / np.linalg.norm(d), 12.0, 4.0, 12.0)
+             for i, (p, d) in enumerate(zip(pos, rng.normal(size=(12, 3))))]
+
+    def shown():
+        """Fraction of the volume left visible, i.e. not overlapped."""
+        lab, vol = np.zeros((60, 60, 60), np.uint16), 0
+        for c in cells:
+            vol += draw_capsule(np.zeros_like(lab), c.center, c.direction,
+                                c.length, c.radius, 1)
+            draw_capsule(lab, c.center, c.direction, c.length, c.radius,
+                         c.track_id, overwrite=False)
+        return (lab > 0).sum() / vol
+
+    before = shown()
+    _push_apart(cells, 200)
+    assert before < 0.8 and shown() > 0.95
+    assert max(np.linalg.norm(c.center - p)
+               for c, p in zip(cells, pos)) < 20
+
+
+def test_synthetic_movie_spacing():
+    """The spacing sets how close the first cells sit."""
+    from scipy import ndimage as ndi
+    from scipy.spatial import cKDTree
+    for spacing in (14.0, 24.0):
+        lab = b.synthetic_movie(n_t=1, shape=(256, 256), n=20,
+                                spacing=spacing, push=False,
+                                radius=3.0, length=4.0)[1][0]
+        cen = ndi.center_of_mass(lab > 0, lab, np.unique(lab)[1:])
+        near = np.median(cKDTree(cen).query(cen, k=2)[0][:, 1])
+        assert abs(near - spacing) < 0.15 * spacing
+
+
+def test_synthetic_movie_brightness():
+    """Cells differ in brightness, daughters look like their mother."""
+    from scipy import ndimage as ndi
+    imgs, labs, lin = b.synthetic_movie(n_t=8, shape=(256, 256), n=9,
+                                        phase="random", brightness=0.5,
+                                        noise=0.0, blur=(0, 0, 0), seed=2)
+    val = {i: float(ndi.mean(imgs[t], labs[t], i))
+           for i, t in zip(lin.label, lin.t1)}
+    assert np.std([val[i] for i in lin[lin.parent == 0].label]) > 0.1
+    kids = lin[lin.parent > 0]
+    assert len(kids)
+    ratio = [val[r.label] / val[r.parent] for r in kids.itertuples()]
+    assert np.std(np.log(ratio)) < 0.3
+
+
+def test_synthetic_from_stack_short_movie_has_divisions():
+    """Short, slowly growing stacks still give examples of divisions."""
+    imgs, labs, lin = b.synthetic_movie(n_t=5, shape=(40, 112, 112), n=16,
+                                        growth=0.08, phase="random",
+                                        push=True, seed=5)
+    movies = b.synthetic_from_stack(labs, 0.1, tracked=labs, n=3)
+    assert all(n_divisions(m[2]) >= 1 for m in movies)
+    assert sum(n_divisions(m[2]) for m in movies) >= 6
+
+
+@pytest.mark.parametrize("shape, n, spacing", [
+    ((300, 300), 30, 22.0),  # 2D colony
+    ((300, 300), 3, 80.0),  # a few cells far apart
+    ((16, 200, 200), 40, 18.0),  # one layer of cells in 3D
+    ((48, 140, 140), 60, 13.0),  # thick 3D colony
+])
+def test_synthetic_from_stack_matches_crowding(shape, n, spacing):
+    """The cells of the examples sit as close as those of the stack."""
+    from bactothefuture.synthetic import _crowding
+
+    _, labs, _ = b.synthetic_movie(n_t=3, shape=shape, n=n, radius=4.0,
+                                   length=8.0, spacing=spacing, push=True,
+                                   phase="random", growth=0.05, jitter=0.3,
+                                   seed=4)
+    p = b.synthetic_params(labs, 0.1, tracked=labs)
+    lab = b.synthetic_from_stack(labs, 0.1, n=1, params=p)[0][1]
+    ones = np.ones(len(shape))
+    want = _crowding(labs, range(3), ones)[1]
+    got = _crowding(lab, range(3), ones)[1]
+    assert 0.75 < got / want < 1.33
+
+
+@pytest.mark.parametrize("cells", [3000.0, 200.0])
+def test_synthetic_from_stack_matches_images(cells):
+    """Camera counts, bright or dark cells: the examples look the same."""
+    imgs, labs, lin = b.synthetic_movie(n_t=4, shape=(128, 128), n=9,
+                                        brightness=0.3, noise=0.03,
+                                        phase="random", seed=3)
+    raw = 1000 + (cells - 1000) * imgs
+    p = b.synthetic_params(labs, 0.1, imgs=raw)
+    assert (p["levels"][1] > p["levels"][0]) == (cells > 1000)
+    assert 0.05 < p["brightness"] <= 0.8 and 0.01 < p["noise"] < 0.1
+    sim, lab, _, q = b.synthetic_from_stack(labs, 0.1, n=1, imgs=raw)[0]
+    assert "levels" not in q
+    for img, m in ((raw, labs), (sim, lab)):
+        assert abs(np.median(img[m == 0]) - p["levels"][0]) < 120
+        assert abs(np.median(img[m > 0]) - p["levels"][1]) < 400
+
+
 # -- labels ------------------------------------------------------------------
 def test_filter_and_merge():
     m = np.zeros((20, 20), np.int32)

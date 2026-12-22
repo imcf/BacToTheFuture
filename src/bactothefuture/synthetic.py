@@ -11,8 +11,8 @@ Contents:
 - `synthetic_movie`: growing, dividing, moving cells with ground-truth
   tracks and lineage.
 - `synthetic_params`, `synthetic_from_stack`: movies that mimic a real
-  stack (cell size, shape, density, motion, growth), e.g. as labelled
-  examples for `bactothefuture.track.tabulatrack`.
+  stack (cell size, shape, crowding, motion, growth, brightness), e.g. as
+  labelled examples for `bactothefuture.track.tabulatrack`.
 - `draw_capsule`, `render`: building blocks (rasterise a capsule, fake
   a fluorescence image).
 """
@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 from scipy import ndimage as ndi
+from scipy.spatial import cKDTree
 
 SHAPES = {  # radius, length (voxels) of a "typical" cell of each kind
     "rod": (4.5, 18.0),
@@ -93,7 +94,7 @@ def draw_capsule(labels: np.ndarray, center, direction, length: float,
 
 
 def render(labels: np.ndarray, noise: float = 0.05, blur=(1.5, 1, 1),
-           seed: int = 0) -> np.ndarray:
+           seed: int = 0, gain: np.ndarray | None = None) -> np.ndarray:
     """Make a fake fluorescence image of a label array.
 
     The foreground is blurred, noise is added and the result is rescaled to
@@ -110,6 +111,10 @@ def render(labels: np.ndarray, noise: float = 0.05, blur=(1.5, 1, 1),
         entries are used (default (1.5, 1, 1)).
     seed : int, optional
         Random seed (default 0).
+    gain : np.ndarray or None, optional
+        Brightness of every label, indexed by label (entry 0, the
+        background, is ignored); None = all cells are equally bright
+        (default None).
 
     Returns
     -------
@@ -128,7 +133,10 @@ def render(labels: np.ndarray, noise: float = 0.05, blur=(1.5, 1, 1),
     """
     rng = np.random.default_rng(seed)
     blur = tuple(blur)[-labels.ndim:]
-    img = ndi.gaussian_filter((labels > 0).astype(np.float32), blur)
+    fg = (labels > 0).astype(np.float32)
+    if gain is not None:
+        fg *= np.asarray(gain, np.float32)[labels]
+    img = ndi.gaussian_filter(fg, blur)
     img += rng.normal(0, noise, labels.shape).astype(np.float32)
     lo, hi = img.min(), img.max()
     return ((img - lo) / max(hi - lo, 1e-9)).astype(np.float32)
@@ -291,6 +299,162 @@ class _Cell:
     parent: int = 0
     t1: int = 0
     push: np.ndarray | None = None  # unit vector away from the sister
+    gain: float = 1.0  # brightness
+
+
+def _cycle_phase(rng) -> float:
+    """Draw a position in the cell cycle, 0 = birth, 1 = division.
+
+    In a population that doubles every cycle, newborn cells are twice as
+    common as cells about to divide: the density is proportional to
+    2 ** -phase.
+
+    Parameters
+    ----------
+    rng : np.random.Generator
+        Random generator.
+
+    Returns
+    -------
+    float
+        Phase in [0, 1).
+    """
+    return float(-np.log2(1 - rng.uniform() / 2))
+
+
+def _birth_division(length: float, radius: float) -> tuple[float, float]:
+    """Return the mean straight length of a rod at birth and at division.
+
+    Parameters
+    ----------
+    length, radius : float
+        `synthetic_movie` settings, in voxels.
+
+    Returns
+    -------
+    tuple of float
+        Lengths of the straight part, in voxels.
+    """
+    birth = 0.75 * length  # drawn at 60-90 % of `length`
+    return birth, 2 * birth + 2 * radius
+
+
+def _push_apart(cells: list[_Cell], n_iter: int = 30) -> None:
+    """Move and turn overlapping cells apart, in place.
+
+    Every cell is a row of spheres. Overlapping spheres of two cells push
+    each other by half the overlap, and each cell takes the rigid motion
+    (shift + turn) that best follows its spheres. A few iterations remove
+    most overlaps; what is left in very dense packs is cut by the drawing.
+
+    Parameters
+    ----------
+    cells : list of _Cell
+        Cells to separate; `center` and `direction` are updated.
+    n_iter : int, optional
+        Largest number of iterations (default 30).
+    """
+    if len(cells) < 2:
+        return
+    cen = np.stack([c.center for c in cells])
+    dirs = np.stack([c.direction / max(np.linalg.norm(c.direction), 1e-9)
+                     for c in cells])
+    offs = [np.linspace(-c.length / 2, c.length / 2,
+                        int(np.ceil(c.length / c.radius)) + 1)
+            if c.length > 0 else np.zeros(1) for c in cells]
+    owner = np.repeat(np.arange(len(cells)), [len(o) for o in offs])
+    off = np.concatenate(offs)
+    rad = np.array([c.radius for c in cells])[owner]
+    k = len(cells)
+
+    def per_cell(x):
+        """Sum the rows of `x` (one per contact) for each cell."""
+        return np.stack([np.bincount(who, col, k) for col in x.T], 1)
+
+    for _ in range(n_iter):
+        pts = cen[owner] + off[:, None] * dirs[owner]
+        pairs = cKDTree(pts).query_pairs(2 * rad.max(), output_type="ndarray")
+        i, j = pairs.T
+        gap = pts[i] - pts[j]
+        dist = np.linalg.norm(gap, axis=1)
+        over = rad[i] + rad[j] - dist
+        ok = (owner[i] != owner[j]) & (over > 0.05 * rad[i])
+        if not ok.any():
+            break
+        i, j, over = i[ok], j[ok], over[ok]
+        step = gap[ok] / np.maximum(dist[ok], 1e-6)[:, None]
+        step *= over[:, None] / 2
+        who = np.concatenate([owner[i], owner[j]])
+        lever = np.concatenate([off[i], off[j]])
+        step = np.concatenate([step, -step])
+        n_hit = np.maximum(np.bincount(who, minlength=k), 1)[:, None]
+        cen += per_cell(step) / n_hit
+        turn = per_cell(step * lever[:, None])
+        turn -= (turn * dirs).sum(1, keepdims=True) * dirs
+        arm = np.bincount(who, lever ** 2, k)[:, None] + rad.mean() ** 2
+        dirs += turn / arm
+        dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+    for c, x, d in zip(cells, cen, dirs):
+        c.center, c.direction = x, d
+
+
+def _layout(spacing: float, size: np.ndarray, radius: float) -> np.ndarray:
+    """Count the cells that fit along each axis at a given spacing.
+
+    Parameters
+    ----------
+    spacing : float
+        Distance between the centres of neighbouring cells, in voxels.
+    size : np.ndarray
+        Image shape.
+    radius : float
+        Cell radius, in voxels: centres stay this far from the border.
+
+    Returns
+    -------
+    np.ndarray
+        Number of cells along each axis (1 in z for a single layer).
+    """
+    room = np.maximum(np.asarray(size) - 2 * radius, 0)
+    return 1 + np.floor(room / spacing).astype(int)
+
+
+def _pack(n: int, spacing: float, size: np.ndarray, radius: float, rng
+          ) -> np.ndarray:
+    """Place cells in a compact colony in the middle of the image.
+
+    Parameters
+    ----------
+    n : int
+        Number of cells.
+    spacing : float
+        Median distance between nearest neighbours, in voxels (less if `n`
+        cells do not fit).
+    size : np.ndarray
+        Image shape.
+    radius : float
+        Cell radius, in voxels.
+    rng : np.random.Generator
+        Random generator.
+
+    Returns
+    -------
+    np.ndarray
+        Centres, one row per cell.
+    """
+    pitch = spacing
+    while np.prod(_layout(pitch, size, radius)) < n:
+        pitch *= 0.95
+    axes = [(np.arange(k) - (k - 1) / 2) * pitch
+            for k in _layout(pitch, size, radius)]
+    pos = np.stack(np.meshgrid(*axes, indexing="ij"), -1)
+    pos = pos.reshape(-1, len(size))
+    pos = pos[np.argsort(np.linalg.norm(pos, axis=1), kind="stable")[:n]]
+    pos = rng.permutation(pos) + rng.normal(0, 0.1 * pitch, pos.shape)
+    if n > 1:  # the noise brings neighbours closer
+        near = cKDTree(pos).query(pos, k=2)[0][:, 1]
+        pos *= pitch / np.median(near)
+    return size / 2 + pos
 
 
 def synthetic_movie(n_t: int = 8, shape=(32, 96, 96), n: int = 6,
@@ -298,7 +462,9 @@ def synthetic_movie(n_t: int = 8, shape=(32, 96, 96), n: int = 6,
                     drift=None, jitter: float = 0.5, seed: int = 0,
                     noise: float = 0.05, radius: float | None = None,
                     length: float | None = None, flat: float = 0.1,
-                    blur=(1.5, 1, 1)):
+                    blur=(1.5, 1, 1), phase: str = "birth",
+                    spacing: float | None = None, push: bool = False,
+                    brightness: float = 0.0, flicker: float = 0.0):
     """Simulate growing, dividing, moving bacteria with ground-truth tracks.
 
     Each frame a cell's length (rods, filaments) or volume (cocci) grows by
@@ -340,6 +506,26 @@ def synthetic_movie(n_t: int = 8, shape=(32, 96, 96), n: int = 6,
     blur : tuple of float, optional
         Gaussian blur of the images per axis, in voxels (default
         (1.5, 1, 1), see `render`).
+    phase : str, optional
+        Age of the first cells: "birth" (all newborn, so they divide
+        together, about 1 / `growth` frames later) or "random" (anywhere
+        in the cell cycle, as in a real culture: divisions happen from
+        the first frames on) (default "birth").
+    spacing : float or None, optional
+        Median distance between the centres of neighbouring cells in the
+        first frame, in voxels: a compact colony, less spaced if the
+        cells do not fit; None = spread the cells over the image (default
+        None).
+    push : bool, optional
+        Cells that overlap push and turn each other, so a growing colony
+        expands instead of overlapping (default False).
+    brightness : float, optional
+        Cell-to-cell brightness variation (sigma of its logarithm);
+        daughters inherit the brightness of their mother (default 0 = all
+        equal).
+    flicker : float, optional
+        Brightness variation of a cell from one frame to the next, and
+        from mother to daughter (sigma of its logarithm; default 0).
 
     Returns
     -------
@@ -367,6 +553,8 @@ def synthetic_movie(n_t: int = 8, shape=(32, 96, 96), n: int = 6,
     >>> lin.columns.tolist()
     ['label', 't1', 't2', 'parent']
     """
+    if phase not in ("birth", "random"):
+        raise ValueError(f"phase must be 'birth' or 'random', not {phase!r}")
     rng = np.random.default_rng(seed)
     ndim = len(shape)
     size = np.array(shape, float)
@@ -395,6 +583,21 @@ def synthetic_movie(n_t: int = 8, shape=(32, 96, 96), n: int = 6,
         cells.append(_Cell(next_id, grid[g] * size + rng.normal(0, 1, ndim),
                            _random_direction(rng, ndim, flat), ln0, r, ln0))
         next_id += 1
+    if phase == "random":
+        for c in cells:
+            u = _cycle_phase(rng)
+            if c.birth_length > 0:  # from birth to division length
+                c.length *= (2 + 2 * c.radius / c.birth_length) ** u
+            else:
+                c.radius *= 2 ** (u / 3)
+    if brightness > 0:
+        for c in cells:
+            c.gain = float(np.exp(rng.normal(0, brightness)))
+    if spacing is not None:
+        r = float(np.median([c.radius for c in cells]))
+        for c, x in zip(cells, _pack(len(cells), float(spacing), size, r,
+                                     rng)):
+            c.center = x - drift * (n_t - 1) / 2  # centred at mid-movie
     lineage = {}
     imgs = np.zeros((n_t, *shape), np.float32)
     labs = np.zeros((n_t, *shape), np.uint16)
@@ -430,14 +633,23 @@ def synthetic_movie(n_t: int = 8, shape=(32, 96, 96), n: int = 6,
                     new.append(_Cell(next_id, c.center + s * offs,
                                      c.direction, dl, dr, dl,
                                      parent=c.track_id, t1=t,
-                                     push=s * c.direction))
+                                     push=s * c.direction, gain=c.gain))
+                    if flicker > 0:
+                        new[-1].gain *= float(np.exp(rng.normal(0, flicker)))
                     next_id += 1
             cells = new
+        if push:
+            _push_apart(cells)
         for c in cells:
             c.center = np.clip(c.center, 0, size - 1)
             draw_capsule(labs[t], c.center, c.direction, c.length, c.radius,
                          c.track_id, overwrite=False)
-        imgs[t] = render(labs[t], noise, blur, seed=seed + t)
+        gain = None
+        if brightness > 0 or flicker > 0:
+            gain = np.ones(next_id)
+            gain[[c.track_id for c in cells]] = [
+                c.gain * np.exp(rng.normal(0, flicker)) for c in cells]
+        imgs[t] = render(labs[t], noise, blur, seed=seed + t, gain=gain)
     for c in cells:
         lineage[c.track_id] = (c.t1, n_t - 1, c.parent)
     lin = pd.DataFrame([(k_, *v) for k_, v in sorted(lineage.items())],
@@ -566,71 +778,223 @@ def _flat_for(dir_z: np.ndarray, rng) -> float:
     return best
 
 
-def synthetic_params(masks: np.ndarray, voxel_um=1.0,
-                     tracked: np.ndarray | None = None,
-                     n_t_max: int = 12, max_side: int = 160,
-                     n_measure: int = 6, seed: int = 0) -> dict:
-    """Estimate `synthetic_movie` settings that mimic a real stack.
+def _length_for(median: float, radius: float) -> float:
+    """Return the `length` setting that gives a median straight length.
 
-    Cell size, shape and orientation come from `measure` on a few frames
-    of `masks`, the density from the first frame within the bounding box
-    of the colony. Drift, random motion (jitter) and growth per frame
-    come from `tracked`, the result of a first tracking pass (e.g. LAP
-    or Trackastra); they are medians, so a few wrong links matter little.
-    Without `tracked`, motion and growth keep the `synthetic_movie`
-    defaults.
+    The median cell of a growing culture is at phase log2(4 / 3) = 0.415
+    of its cycle (see `_cycle_phase`).
 
-    The synthetic movie is a small crop (at most `max_side` voxels per
-    axis) at the same density, enough for a few hundred labelled links.
-    Sizes are in synthetic voxels: cubes of the finest input voxel size
-    (`min(voxel_um)`); `synthetic_from_stack` resamples to the input
-    voxel size.
+    Parameters
+    ----------
+    median : float
+        Measured median length of the straight part, in voxels.
+    radius : float
+        Cell radius, in voxels.
+
+    Returns
+    -------
+    float
+        `length` for `synthetic_movie`, at least `radius`.
+    """
+    lo, hi = 0.0, 2 * max(median, radius)
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        birth, division = _birth_division(mid, radius)
+        if birth * (division / max(birth, 1e-9)) ** np.log2(4 / 3) < median:
+            lo = mid
+        else:
+            hi = mid
+    return max(hi, radius)
+
+
+def _crowding(masks: np.ndarray, frames, scale: np.ndarray):
+    """Measure how many cells there are and how close they sit.
 
     Parameters
     ----------
     masks : np.ndarray
-        T(Z)YX labels of the real stack, unique per frame.
+        T(Z)YX labels.
+    frames : iterable of int
+        Frames to look at.
+    scale : np.ndarray
+        Factor per axis from input voxels to synthetic voxels.
+
+    Returns
+    -------
+    tuple
+        `(count, spacing, box)`: median number of cells per frame, median
+        distance between nearest neighbours (None without two cells in a
+        frame) and largest bounding box of the cells of one frame.
+    """
+    counts, near, box = [], [], np.ones(len(scale))
+    for t in frames:
+        ids, cen, _ = _centroids_volumes(masks[t])
+        if not len(ids):
+            continue
+        counts.append(len(ids))
+        sl = ndi.find_objects((np.asarray(masks[t]) > 0).astype(np.uint8))[0]
+        box = np.maximum(box, [(a.stop - a.start) * f
+                               for a, f in zip(sl, scale)])
+        if len(ids) > 1:
+            cen = cen * scale
+            near.append(cKDTree(cen).query(cen, k=2)[0][:, 1])
+    spacing = float(np.median(np.concatenate(near))) if near else None
+    return float(np.median(counts)), spacing, box
+
+
+def _appearance(imgs: np.ndarray, masks: np.ndarray, frames):
+    """Measure brightness levels, cell-to-cell variation and noise.
+
+    Parameters
+    ----------
+    imgs, masks : np.ndarray
+        T(Z)YX images and labels.
+    frames : iterable of int
+        Frames to look at.
+
+    Returns
+    -------
+    tuple or None
+        `(background, cells, brightness, noise)`: median intensity of the
+        background and of the cells (cells may be the darker ones), robust
+        relative spread of the mean intensity of the cells, and noise
+        sigma relative to the contrast. None without contrast.
+    """
+    bg, fg, var, noise = [], [], [], []
+    for t in frames:
+        img, lab = np.asarray(imgs[t], np.float32), np.asarray(masks[t])
+        ids, out = np.unique(lab[lab > 0]), lab == 0
+        if not len(ids) or not out.any():
+            continue
+        b = float(np.median(img[out]))
+        cells = np.asarray(ndi.mean(img, lab, ids)) - b
+        c = float(np.median(cells))
+        if c == 0:
+            continue
+        bg.append(b)
+        fg.append(b + c)
+        var.append(cells / c - 1)
+        # neighbouring background pixels differ by the noise only
+        step = np.diff(img, axis=-1)[out[..., 1:] & out[..., :-1]]
+        if step.size:
+            noise.append(1.4826 * np.median(np.abs(step)) / 2 ** 0.5
+                         / abs(c))
+    if not bg:
+        return None
+    var = np.concatenate([v - np.median(v) for v in var])
+    return (float(np.median(bg)), float(np.median(fg)),
+            float(1.4826 * np.median(np.abs(var))),
+            float(np.median(noise)) if noise else 0.05)
+
+
+def _flicker(imgs: np.ndarray, tracked: np.ndarray, background: float,
+             n_pairs: int = 12) -> float:
+    """Measure how much the brightness of a cell changes between frames.
+
+    Parameters
+    ----------
+    imgs : np.ndarray
+        T(Z)YX images.
+    tracked : np.ndarray
+        T(Z)YX masks labelled by track id.
+    background : float
+        Background intensity.
+    n_pairs : int, optional
+        Pairs of consecutive frames to look at (default 12).
+
+    Returns
+    -------
+    float
+        Robust sigma of the logarithm of the mean intensity of a cell,
+        without what all cells share (bleaching); 0 if no cell is
+        followed.
+    """
+    steps = []
+    last = len(tracked) - 2
+    if last < 0:
+        return 0.0
+    for t in np.unique(np.linspace(0, last, min(last + 1, n_pairs))
+                       .astype(int)):
+        a, b = np.asarray(tracked[t]), np.asarray(tracked[t + 1])
+        ids = np.intersect1d(a[a > 0], b[b > 0])
+        if len(ids) < 2:
+            continue
+        ma, mb = (np.abs(np.asarray(ndi.mean(imgs[u], f, ids)) - background)
+                  for u, f in ((t, a), (t + 1, b)))
+        d = np.log(np.maximum(mb, 1e-9) / np.maximum(ma, 1e-9))
+        # with n cells, removing their median hides 1 / n of the variance
+        steps.append((d - np.median(d)) * (len(ids) / (len(ids) - 1)) ** 0.5)
+    if not steps:
+        return 0.0
+    # two noisy frames make one step: / sqrt(2)
+    return float(1.4826 * np.median(np.abs(np.concatenate(steps)))
+                 / 2 ** 0.5)
+
+
+def synthetic_params(masks: np.ndarray, voxel_um=1.0,
+                     tracked: np.ndarray | None = None,
+                     n_t_max: int = 12, max_side: int | None = None,
+                     n_measure: int = 6, seed: int = 0,
+                     imgs: np.ndarray | None = None) -> dict:
+    """Estimate `synthetic_movie` settings that mimic a real stack.
+
+    Cell size, shape, orientation, number and spacing come from a few
+    frames of the masks; drift, random motion and growth per frame come
+    from the links of `tracked`, a first tracking pass (any method): only
+    medians are used, so a few wrong links do not matter. Brightness
+    variation and noise come from `imgs`. The cells are of all ages
+    (`phase="random"`) and push each other (`push=True`). With `imgs` and
+    `tracked`, the brightness of a cell also varies in time as measured:
+    examples with a constant brightness would teach a tracker to trust it
+    too much.
+
+    Parameters
+    ----------
+    masks : np.ndarray
+        T(Z)YX labels of the real stack.
     voxel_um : float or sequence of float, optional
         Voxel size in um, one value or one per axis (default 1.0).
+        Anisotropic stacks are mimicked on cubic voxels of the smallest
+        size.
     tracked : np.ndarray or None, optional
-        T(Z)YX masks labelled by track id from a first tracking pass
-        (default None: no motion or growth estimate).
+        The masks labelled by track id; None = motion and growth keep the
+        `synthetic_movie` defaults (default None).
     n_t_max : int, optional
-        Most frames of the synthetic movie (default 12).
-    max_side : int, optional
-        Largest crop side, in synthetic voxels (default 160).
+        Largest number of frames (default 12).
+    max_side : int or None, optional
+        Largest side of the synthetic images, in voxels; None = 160 in
+        3D, 640 in 2D (default None).
     n_measure : int, optional
-        Frames measured for the cell shape, spread over the movie
-        (default 6).
+        Frames measured for the cell shape (default 6).
     seed : int, optional
         Random seed of the orientation fit (default 0).
+    imgs : np.ndarray or None, optional
+        T(Z)YX images; None = equally bright cells and default noise
+        (default None).
 
     Returns
     -------
     dict
-        Keyword arguments of `synthetic_movie` (`n_t`, `shape`, `n`,
-        `kind`, `radius`, `length`, `flat`, `growth`, `drift`, `jitter`)
-        plus `voxel_um`, the synthetic voxel size, and `n_links`, the
-        number of first-pass links behind the motion estimate (0 = none).
+        Arguments of `synthetic_movie` (without `seed`), plus `voxel_um`,
+        the cubic voxel size they refer to, `n_links`, the number of
+        links behind the motion estimate (0 = defaults), and `levels`,
+        the background and cell intensities of `imgs` (or None).
+
+    Raises
+    ------
+    ValueError
+        If the masks hold no cell.
 
     See Also
     --------
-    synthetic_from_stack : Make the movies.
-    synthetic_movie : The simulator.
-
-    Notes
-    -----
-    Works on 2D (TYX) and 3D (TZYX). The estimate is rough by design: the
-    movies serve as labelled examples for a learned linker (see
-    `bactothefuture.track.tabulatrack`), where a range of settings around
-    the real values is wanted anyway.
+    synthetic_from_stack : The movies themselves.
 
     Examples
     --------
     >>> import bactothefuture as bttf
     >>> imgs, labs, lin = bttf.synthetic_movie(n_t=6, shape=(64, 64), n=4,
-    ...                                        jitter=1.0, seed=0)
-    >>> p = bttf.synthetic_params(labs, 0.1, tracked=labs)
+    ...                                        jitter=1.0)
+    >>> p = bttf.synthetic_params(labs, 0.1, tracked=labs, imgs=imgs)
     >>> p["kind"], p["n_t"], len(p["shape"])
     ('rod', 6, 2)
     >>> 2.5 < p["radius"] < 6.5
@@ -652,57 +1016,110 @@ def synthetic_params(masks: np.ndarray, voxel_um=1.0,
     if tab.empty:
         raise ValueError("no cells in the masks")
     kind = classify_shape(tab).value_counts().idxmax()
-    radius = float(np.median(tab.width_um)) / 2 / vox
+    radius = max(float(np.median(tab.width_um)) / 2 / vox, 0.5)
     total = float(np.median(tab.length_um)) / vox
     length = None
     if kind != "coccus":
-        # mean straight part over a cell cycle ~ 1.09 * length + radius
-        length = max((total - 2 * radius - radius) / 1.09, radius)
+        length = _length_for(total - 2 * radius, radius)
     flat = 0.1
     if nd == 3 and kind != "coccus" and "dir_z" in tab:
         flat = _flat_for(tab.dir_z.to_numpy(), rng)
 
-    # density: first-frame cells per volume of the colony's bounding box
-    fg = np.any(masks > 0, axis=0)
-    lo = np.array([np.flatnonzero(fg.any(axis=tuple(j for j in range(nd)
-                                                     if j != i))).min()
-                   for i in range(nd)])
-    hi = np.array([np.flatnonzero(fg.any(axis=tuple(j for j in range(nd)
-                                                     if j != i))).max()
-                   for i in range(nd)]) + 1
-    extent = (hi - lo) * scale
-    n0 = len(np.unique(masks[0][masks[0] > 0]))
-    density = n0 / float(np.prod(extent))
-    side = float(np.clip(8 * (total + 2 * radius), 48, max_side))
-    shape = tuple(int(max(min(e, side), 4 * radius + 8)) for e in extent)
-    n = int(np.clip(round(density * np.prod(shape)), 2, 150))
-
-    p = dict(n_t=int(min(len(masks), n_t_max)), shape=shape, n=n,
-             kind=str(kind), radius=round(radius, 2),
+    p = dict(kind=str(kind), radius=round(radius, 2),
              length=None if length is None else round(length, 2),
              flat=round(flat, 3), growth=0.15, drift=None, jitter=0.5,
-             voxel_um=vox, n_links=0)
-    if tracked is not None:
-        mg = _motion_growth(np.asarray(tracked), scale)
-        if mg is not None:
-            drift, jitter, growth, n_links = mg
-            if length is not None:
-                # measured: volume growth; simulated: growth of the
-                # straight part. V = pi r^2 L + 4/3 pi r^3, so dV/V =
-                # dL/L * L / (L + 4/3 r), at the mean straight length
-                mean_len = 1.09 * length + radius
-                growth *= 1 + 4 * radius / (3 * mean_len)
-            p.update(drift=tuple(round(float(x), 3) for x in drift),
-                     jitter=round(max(jitter, 0.1), 3),
-                     growth=round(float(np.clip(growth, 0.02, 0.6)), 3),
-                     n_links=int(n_links))
+             phase="random", push=True, voxel_um=vox, n_links=0,
+             levels=None)
+    mg = (None if tracked is None
+          else _motion_growth(np.asarray(tracked), scale))
+    if mg is not None:
+        drift, jitter, growth, n_links = mg
+        if length is not None:
+            # measured: volume growth; simulated: growth of the straight
+            # part. V = pi r^2 L + 4/3 pi r^3, so dV/V =
+            # dL/L * L / (L + 4/3 r), at the median straight length
+            growth *= 1 + 4 * radius / (3 * max(total - 2 * radius, radius))
+        p.update(drift=drift, jitter=round(max(jitter, 0.1), 3),
+                 growth=round(float(np.clip(growth, 0.02, 0.6)), 3),
+                 n_links=int(n_links))
+
+    # frames: as many as the stack, more if too few cells would divide
+    # (a quarter of the first cells is enough)
+    n_t = int(np.ceil(np.log(1.25) / np.log1p(p["growth"]))) + 1
+    n_t = min(max(len(masks), n_t), n_t_max)
+
+    # cells: as many and as close as in the stack (more if fewer than 4
+    # divisions are expected), in an image where they still have room at
+    # the end
+    count, spacing, box = _crowding(masks, frames, scale)
+    if max_side is None:
+        max_side = 640 if nd == 2 else 160
+    side = float(np.clip(8 * (total + 2 * radius), 48, max_side))
+    full = np.array(masks.shape[1:]) * scale
+    shape = np.minimum(np.minimum(1.25 * box, side), full)
+    # z holds the layers of the sample: a single one stays single
+    shape = np.maximum(shape, [2 * radius + 2] * (nd - 2)
+                       + [4 * radius + 8] * 2)
+    fewest = max(8, 4 / ((1 + p["growth"]) ** (n_t - 1) - 1))
+    n = float(np.clip(count * min(np.prod(shape / box), 1), fewest, 100))
+    cell = (np.pi * radius ** 2 if nd == 3 else 2 * radius) * total
+    need = cell * (1 + p["growth"]) ** n_t / 0.4  # voxels per first cell
+    wide = (n * need / np.prod(shape)) ** 0.5
+    if wide > 1:  # enlarge y and x, z is given by the sample
+        shape[-2:] = np.minimum(shape[-2:] * wide, side)
+    n = max(min(n, np.prod(shape) / need), 2)
+    if spacing is not None:  # sparse cells need more room than dense ones
+        layers = _layout(spacing, shape, radius)[:-2].prod()
+        wide = 1.1 * spacing * np.ceil((n / layers) ** 0.5) + 2 * radius
+        shape[-2:] = np.maximum(shape[-2:], min(wide, side))
+        n = max(min(n, _layout(spacing, shape, radius).prod()), 2)
+    p.update(n_t=n_t, shape=tuple(int(v) for v in shape), n=int(round(n)),
+             spacing=None if spacing is None else round(spacing, 2))
+    if p["drift"] is not None:
+        # the trackers remove the drift: keep the cells in the image
+        far = 0.2 * shape / n_t
+        p["drift"] = tuple(round(float(v), 3)
+                           for v in np.clip(p["drift"], -far, far))
+
+    look = None if imgs is None else _appearance(imgs, masks, frames)
+    if look is not None:
+        bg, fg, brightness, noise = look
+        p.update(levels=(bg, fg), noise=round(min(noise, 0.3), 4),
+                 brightness=round(min(brightness, 0.8), 3))
+        if tracked is not None:
+            p["flicker"] = round(min(_flicker(imgs, tracked, bg), 0.8), 3)
     return p
+
+
+def _match_levels(imgs: np.ndarray, labels: np.ndarray, levels
+                  ) -> np.ndarray:
+    """Rescale images to given background and cell intensities.
+
+    Parameters
+    ----------
+    imgs, labels : np.ndarray
+        T(Z)YX synthetic images and labels.
+    levels : tuple of float
+        Background and cell intensities to reach (cells may be darker).
+
+    Returns
+    -------
+    np.ndarray
+        Rescaled float32 images.
+    """
+    look = _appearance(imgs, labels, range(len(imgs)))
+    if look is None:
+        return imgs
+    bg, fg = look[:2]
+    slope = (levels[1] - levels[0]) / (fg - bg)
+    return ((imgs - bg) * slope + levels[0]).astype(np.float32)
 
 
 def synthetic_from_stack(masks: np.ndarray, voxel_um=1.0,
                          tracked: np.ndarray | None = None, n: int = 4,
                          spread: float = 0.25, seed: int = 0,
-                         params: dict | None = None, **kwargs) -> list:
+                         params: dict | None = None,
+                         imgs: np.ndarray | None = None, **kwargs) -> list:
     """Simulate movies that look like a real stack, with ground truth.
 
     Settings come from `synthetic_params` (or `params`). The `n` movies
@@ -729,6 +1146,10 @@ def synthetic_from_stack(masks: np.ndarray, voxel_um=1.0,
         Seed of the first movie; movie i uses `seed + i` (default 0).
     params : dict or None, optional
         Output of `synthetic_params`, to skip the estimate (default None).
+    imgs : np.ndarray or None, optional
+        T(Z)YX images of the real stack: the synthetic images get its
+        background and cell intensities, brightness variation and noise;
+        None = images in [0, 1] (default None).
     **kwargs
         Passed to `synthetic_params`.
 
@@ -752,11 +1173,13 @@ def synthetic_from_stack(masks: np.ndarray, voxel_um=1.0,
     """
     masks = np.asarray(masks)
     nd = masks.ndim - 1
-    p = dict(params or synthetic_params(masks, voxel_um, tracked, **kwargs))
+    p = dict(params or synthetic_params(masks, voxel_um, tracked, imgs=imgs,
+                                        **kwargs))
     sp = np.atleast_1d(np.asarray(voxel_um, float))
     sp = np.repeat(sp, nd) if sp.size == 1 else sp
     zoom = p.pop("voxel_um", float(sp.min())) / sp
     p.pop("n_links", None)
+    levels = p.pop("levels", None)
     jit = (np.linspace(1 - spread, 1 + 2 * spread, n) if n > 1
            else np.ones(1))
     gro = np.resize([1.0, 0.8, 1.25], n)
@@ -764,10 +1187,12 @@ def synthetic_from_stack(masks: np.ndarray, voxel_um=1.0,
     for i in range(n):
         q = dict(p, jitter=float(p["jitter"] * jit[i]),
                  growth=float(p["growth"] * gro[i]), seed=seed + i)
-        imgs, labs, lin = synthetic_movie(**q)
+        sim, labs, lin = synthetic_movie(**q)
         if not np.allclose(zoom, 1):
-            imgs = np.stack([ndi.zoom(f, zoom, order=1) for f in imgs])
+            sim = np.stack([ndi.zoom(f, zoom, order=1) for f in sim])
             labs = np.stack([ndi.zoom(f, zoom, order=0) for f in labs])
             lin = _present_lineage(labs, lin)
-        out.append((imgs, labs, lin, q))
+        if levels is not None:
+            sim = _match_levels(sim, labs, levels)
+        out.append((sim, labs, lin, q))
     return out
