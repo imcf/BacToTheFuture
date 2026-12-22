@@ -30,9 +30,10 @@ Your annotated crop::
 are the masks to link (e.g. your BCM3D segmentation of the crop).
 
 Without `--images`, synthetic 3D movies with ground truth are used
-(`--scenarios easy hard colony`; the masks are the true labels with
-shuffled ids). They check that every tracker runs and give a first comparison,
-not a verdict on real data.
+(`--scenarios easy hard colony biofilm biofilm_fast`; the masks are the
+true labels with shuffled ids). The biofilms come from
+`simulate_biofilm.py`, next to this file. They check that every tracker
+runs and give a first comparison, not a verdict on real data.
 """
 
 from __future__ import annotations
@@ -49,6 +50,8 @@ import tifffile
 import bactothefuture as bttf
 from bactothefuture.evaluate import track_scores
 
+from simulate_biofilm import biofilm
+
 TRACKERS = ("lap", "lap_auto", "trackastra", "ultrack", "tabulatrack",
             "tabulatrack_bank")
 
@@ -59,6 +62,12 @@ SCENARIOS = {
     # touching cells of all ages that push each other and vary in brightness
     "colony": dict(jitter=1.5, phase="random", push=True, spacing=11.0,
                    brightness=0.3),
+}
+# E. coli biofilms, one frame every 10 min, from another simulator than the
+# one behind TabulaTrack's examples; `n_t` is the most frames that fit
+BIOFILMS = {
+    "biofilm": dict(doubling_min=45.0, n=36, n_t=10),
+    "biofilm_fast": dict(doubling_min=25.0, n=26, n_t=8),
 }
 VOXEL_SYNTH = 0.1
 
@@ -146,9 +155,15 @@ def datasets(a):
         return
     for sc in a.scenarios:
         for seed in range(a.n_movies):
-            imgs, labs, lin = bttf.synthetic_movie(
-                n_t=a.frames, shape=(32, 96, 96), n=12, growth=0.12,
-                drift=(0.0, 1.0, 0.5), seed=100 + seed, **SCENARIOS[sc])
+            if sc in BIOFILMS:
+                p = dict(BIOFILMS[sc])
+                p["n_t"] = min(p["n_t"], a.frames)
+                imgs, labs, lin = biofilm(seed=100 + seed, **p)
+            else:
+                imgs, labs, lin = bttf.synthetic_movie(
+                    n_t=a.frames, shape=(32, 96, 96), n=12, growth=0.12,
+                    drift=(0.0, 1.0, 0.5), seed=100 + seed,
+                    **SCENARIOS[sc])
             yield (f"{sc}_{seed}", imgs, shuffled(labs, seed), labs, lin,
                    VOXEL_SYNTH)
 
@@ -163,12 +178,14 @@ def main():
                     help="voxel size in um: one value or z y x")
     ap.add_argument("--trackers", nargs="+", default=list(TRACKERS),
                     choices=TRACKERS)
-    ap.add_argument("--scenarios", nargs="+", default=list(SCENARIOS),
-                    choices=list(SCENARIOS), help="synthetic data only")
+    scenarios = [*SCENARIOS, *BIOFILMS]
+    ap.add_argument("--scenarios", nargs="+", default=scenarios,
+                    choices=scenarios, help="synthetic data only")
     ap.add_argument("--n-movies", type=int, default=2,
                     help="synthetic movies per scenario")
     ap.add_argument("--frames", type=int, default=12,
-                    help="frames per synthetic movie")
+                    help="frames per synthetic movie (at most 10 for "
+                    "biofilm, 8 for biofilm_fast)")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--out", default="benchmark_tracking",
                     help="output folder (scores.csv, CTC files)")
