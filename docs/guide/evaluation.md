@@ -48,4 +48,15 @@ imgs, truth, true_lineage = bttf.synthetic_movie(
     push=True, brightness=0.3)
 ```
 
+To compare trackers, `examples/benchmark_tracking.py` links the same masks
+with each of them and scores the results. Its `biofilm` scenarios come
+from `examples/simulate_biofilm.py`: a 3D *E. coli* biofilm imaged every
+10 minutes, with cells that push each other, leave and land. That
+simulator is separate from `synthetic_movie`, from which the TabulaTrack
+examples are made, so it does not favour TabulaTrack:
+
+```bash
+python examples/benchmark_tracking.py --scenarios biofilm biofilm_fast
+```
+
 `bttf demo` runs the whole pipeline on such a movie and prints the scores.

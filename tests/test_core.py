@@ -309,6 +309,80 @@ def test_segment_stack_and_registry():
         b.get_segmenter("magic")
 
 
+# -- evaluation of tracks ----------------------------------------------------
+def gapped_tracks():
+    """Mother 1 misses frame 1 and divides; daughter 2 misses 2 frames."""
+    m = np.zeros((9, 20, 40), np.int32)
+    for t in (0, 2, 3):
+        m[t, 5:15, 5:35] = 1
+    for t in (4, 7, 8):
+        m[t, 5:15, 5:19] = 2
+    m[4:, 5:15, 21:35] = 3
+    lin = pd.DataFrame({"label": [1, 2, 3], "t1": [0, 4, 4],
+                        "t2": [3, 8, 8], "parent": [0, 1, 1]})
+    assert not b.validate_lineage(lin, m)
+    return m, lin
+
+
+def test_split_gaps():
+    """Tracks are cut at missing frames; daughters follow the last part."""
+    from bactothefuture.evaluate import _split_gaps
+
+    m, lin = gapped_tracks()
+    before = m.copy()
+    cut, out = _split_gaps(m, lin)
+    np.testing.assert_array_equal(m, before)
+    assert out.values.tolist() == [
+        [1, 0, 0, 0], [4, 2, 3, 1], [2, 4, 4, 4], [5, 7, 8, 2],
+        [3, 4, 8, 4]]
+    assert not b.validate_lineage(out, cut)
+    np.testing.assert_array_equal(cut > 0, m > 0)
+    for r in out.itertuples():  # no gap left
+        assert all((cut[t] == r.label).any()
+                   for t in range(r.t1, r.t2 + 1))
+    # nothing to cut: same objects
+    same = _split_gaps(cut, out)
+    assert same[0] is cut and same[1] is out
+
+
+def test_track_scores_with_gaps(tmp_path):
+    """Tracks with closed gaps can be scored, on either side."""
+    pytest.importorskip("traccuracy")
+    m, lin = gapped_tracks()
+    s = b.track_scores(m, lin, m, lin, tmp_path)
+    assert s["LNK"] == s["TRA"] == s["Division F1"] == 1
+    # a cell missed in one frame costs two links, not a crash
+    full = m.copy()
+    full[1, 5:15, 5:35] = 1
+    full[5:7, 5:15, 5:19] = 2
+    lost = full.copy()
+    lost[1] = 0
+    s = b.track_scores(full, lin, lost, lin, tmp_path)
+    assert s["fn_edges"] == 2 and s["Division F1"] == 1
+    # a shorter movie in the same folder
+    s = b.track_scores(full[:3], lin[:1].assign(t2=2), full[:3],
+                       lin[:1].assign(t2=2), tmp_path)
+    assert s["TRA"] == 1
+
+
+def test_simulated_biofilm(monkeypatch):
+    """The biofilm of the tracker benchmark: true tracks, right growth."""
+    from pathlib import Path
+    folder = Path(__file__).parents[1] / "examples"
+    monkeypatch.syspath_prepend(str(folder))
+    from simulate_biofilm import biofilm
+
+    imgs, labs, lin = biofilm(n_t=5, n=12, doubling_min=25.0,
+                              shape=(48, 120, 120), seed=1)
+    assert imgs.shape == labs.shape and not b.validate_lineage(lin, labs)
+    cells = [len(np.unique(f)) - 1 for f in labs]
+    assert 2 < cells[-1] / cells[0] < 4.5  # 40 min: 2 ** 1.6 = 3
+    size = b.measure(labs[-1], 0.1)
+    assert 0.8 < size.width_um.median() < 1.1
+    assert 1.8 < size.length_um.median() < 4
+    assert labs[-1].any((1, 2)).sum() > 20  # several layers
+
+
 # -- tracking ----------------------------------------------------------------
 @pytest.mark.parametrize("cost", ["distance", "overlap", "mixed"])
 def test_lap_divisions(cost):
