@@ -21,8 +21,13 @@ def test_demo_cli(tmp_path, capsys):
     cells = pd.read_csv(out / "cells.csv")
     for c in ("track_id", "t", "z", "y", "x", "volume_um3", "length_um",
               "shape", "inside", "exit", "speed_um_min", "growth_per_h",
-              "intensity_mean", "parent", "generation", "root"):
+              "intensity_mean", "parent", "generation", "root",
+              "old_pole_x", "new_pole_z", "poles_known"):
         assert c in cells, c
+    tracks = pd.read_csv(out / "tracks.csv")
+    assert len(tracks) == cells.track_id.nunique()
+    for c in ("cycle_min", "old_pole_age", "daughter", "pole_confidence"):
+        assert c in tracks, c
 
 
 def test_demo_quality_and_cache(tmp_path):

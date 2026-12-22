@@ -29,6 +29,63 @@ rates = bttf.growth_rates(cells, dt_s=600)
 cycles = bttf.cell_cycles(lineage, cells, dt_s=600)
 ```
 
+## Poles
+
+When a rod divides, each daughter gets a **new pole**, where the mother was
+cut, and an **old pole**, one of the mother's tips. `track_poles` follows
+the tips through the divisions, in 2D and 3D, on the output of any tracker:
+
+```python
+positions, poles = bttf.track_poles(tracked, lineage, voxel_um=0.1)
+```
+
+| Table | Gives |
+| --- | --- |
+| `positions` | per cell and frame: old and new pole (um), `poles_known` |
+| `poles` | per track: `old_pole_age`, `old_pole_min_age`, `new_pole_age` (in divisions), `daughter`, confidences |
+
+`daughter` tells which pole of the mother the cell inherited, `"old_pole"`
+or `"new_pole"`. To compare the growth of the two:
+
+```python
+sure = poles[poles.age_confidence > 0.5]
+cycles = bttf.cell_cycles(lineage, cells, dt_s=600)
+cycles.merge(sure, on="track_id").groupby("daughter").rate_per_h.describe()
+```
+
+The pipeline adds these columns to `cells.csv` and `tracks.csv`
+(`analysis.poles`).
+
+What to keep in mind:
+
+- **First cells.** The poles of a cell whose birth was not seen are unknown:
+  `daughter` is known from the second division seen in a family, and
+  `old_pole_age` is empty for a pole older than the movie
+  (`old_pole_min_age` then gives the smallest possible age).
+- **Turning cells.** A cell that turns by more than 90 degrees between two
+  frames gets its poles swapped. `pole_confidence` (0 to 1) drops when cells
+  turn towards 90 degrees, fold at division or are missing in some frames;
+  leave out what is below 0.5. It cannot see a half turn, because both tips
+  look alike: image fast enough that cells never turn that much.
+- **Tracking errors.** A wrong division gives wrong ages to all the
+  descendants. Clean the tracks first (`clean_tracks`), and use
+  `age_confidence`, the lowest confidence among the ancestors. It drops for
+  many wrong divisions, but not for all.
+- **Round cells.** Cocci have no poles; `min_elongation` sets the limit.
+- **Blur in z.** Masks stretched in z make lying rods look round, or give them
+  poles along z. A warning says when many divisions are left out.
+
+To check the result by eye in napari:
+
+```python
+viewer = bttf.viz.napari.show(imgs, tracked=tracked, voxel_um=0.1)
+known = positions[positions.poles_known]
+for pole, color in (("old", "red"), ("new", "cyan")):
+    cols = ["t", *(f"{pole}_pole_{a}" for a in "zyx")]  # "yx" in 2D
+    viewer.add_points(known[cols], name=f"{pole} pole", size=0.3,
+                      face_color=color)
+```
+
 ## Motility
 
 | Function | Gives |

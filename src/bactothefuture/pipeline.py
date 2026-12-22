@@ -73,6 +73,7 @@ DEFAULTS: dict = {
         "link_um": 1.0,        # cluster definition (null = skip)
         "growth": True,
         "motility": True,
+        "poles": True,         # old and new pole of every rod
         "skeleton": False,     # centre-line length (curved cells)
     },
     "output": {
@@ -575,7 +576,7 @@ class Pipeline:
         return self
 
     def analyse(self):
-        """Measure cells and tracks: growth, cluster membership, motility.
+        """Measure cells and tracks: growth, clusters, motility, poles.
 
         Sets `cells`, `tracks` and (when `analysis.link_um` is set)
         `summary`.
@@ -590,6 +591,7 @@ class Pipeline:
         from .measure import classify_shape, track_table
         from .track import add_generations
         from .motion import add_motion, track_motility
+        from .poles import track_poles
 
         if self.tracked is None:
             self.track()
@@ -616,6 +618,10 @@ class Pipeline:
             self.lineage.rename(columns={"label": "track_id"})
         if ca["motility"]:
             tr = tr.merge(track_motility(df, dt), on="track_id", how="left")
+        if ca["poles"]:
+            tips, poles = track_poles(self.tracked, self.lineage, self.voxel)
+            self.cells = df.merge(tips, on=["track_id", "t"], how="left")
+            tr = tr.merge(poles, on="track_id", how="left")
         self.tracks = tr
         return self
 

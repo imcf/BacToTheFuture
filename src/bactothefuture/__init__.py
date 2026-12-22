@@ -34,6 +34,7 @@ Contents:
 | `track` | Tracking, lineages and division handling. |
 | `measure` | Per-cell shape and intensity tables. |
 | `growth` | Growth rates and cell cycles. |
+| `poles` | Old and new poles of rods, and their age. |
 | `motion` | Mean squared displacement and motility. |
 | `cluster` | Colony (cluster) membership and escape tracks. |
 | `flow` | Cell speeds from optical flow, without tracking. |
@@ -65,6 +66,7 @@ from .labels import (drop_small_labels, fill_holes,  # noqa: E402
 from .measure import (classify_shape, measure, measure_stack,  # noqa: E402
                       track_table)
 from .motion import add_motion, fit_msd, msd, track_motility  # noqa: E402
+from .poles import cell_poles, track_poles  # noqa: E402
 from .pipeline import Pipeline, load_config, run  # noqa: E402
 from .preprocess import (apply_norm, norm_limits, normalize,  # noqa: E402
                          preprocess, to_isotropic)
@@ -98,6 +100,7 @@ __all__ = [
     "growth_rates", "instantaneous_growth", "cell_cycles",
     "population_growth",
     "add_motion", "msd", "fit_msd", "track_motility",
+    "cell_poles", "track_poles",
     "cluster_labels", "cluster_membership", "cluster_footprint",
     "add_cluster_and_motion",
     "summary_per_frame", "frame_table", "escape_tracks",

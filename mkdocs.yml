@@ -68,6 +68,7 @@ nav:
   - DeLTA: api/delta.md
   - Measurements: api/measure.md
   - Growth: api/growth.md
+  - Poles: api/poles.md
   - Motility: api/motion.md
   - Clusters and escape: api/cluster.md
   - Optical flow: api/flow.md

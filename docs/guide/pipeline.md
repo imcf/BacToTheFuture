@@ -44,7 +44,7 @@ this commented template next to your data with
 | `segment` | segment every frame, size filter, clean-up | `masks.tif` |
 | `register` | remove stage drift by whole-image phase correlation (if `register.enabled`) | `shifts.npy` |
 | `track` | link cells, divisions, gap closing, `clean` | `lineage.csv`, `tracked.tif` |
-| `analyse` | measurements, growth, motility, clusters, exits | — |
+| `analyse` | measurements, growth, motility, poles, clusters, exits | — |
 | `export` | CSV tables, TIFFs, TrackMate XML, CTC folder | — |
 
 With `output.cache: true` (the default) each step's results go to
