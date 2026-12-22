@@ -259,12 +259,65 @@ def average_precision(gt: np.ndarray, pred: np.ndarray,
     return out
 
 
+def _split_gaps(masks: np.ndarray, lineage: pd.DataFrame):
+    """Cut the tracks that miss a frame, as the CTC format requires.
+
+    The part after the gap gets a new id and the part before it as parent;
+    daughters stay attached to the last part.
+
+    Parameters
+    ----------
+    masks : np.ndarray
+        T(Z)YX track-labelled masks (not modified).
+    lineage : pd.DataFrame
+        Columns `label`, `t1`, `t2`, `parent`.
+
+    Returns
+    -------
+    tuple
+        `(masks, lineage)` without gaps: the inputs if there was none.
+    """
+    seen: dict[int, list[int]] = {}
+    for t, frame in enumerate(masks):
+        for i in np.unique(frame).tolist():
+            seen.setdefault(i, []).append(t)
+    parts = {}
+    for i in lineage.label:
+        t = np.array(seen.get(int(i), []))
+        cuts = np.flatnonzero(np.diff(t) > 1) + 1
+        if len(cuts):
+            parts[int(i)] = np.split(t, cuts)
+    if not parts:
+        return masks, lineage
+    new = int(max(max(seen), lineage.label.max())) + 1
+    # room for the new ids, whatever the integer type of the masks
+    masks = np.array(masks, dtype=np.int64)
+    rows, last = [], {}
+    for r in lineage.itertuples():
+        runs = parts.get(int(r.label))
+        if runs is None:
+            rows.append((r.label, r.t1, r.t2, r.parent, True))
+            continue
+        label, parent = int(r.label), r.parent
+        for k, run in enumerate(runs):
+            if k:
+                label, parent, new = new, label, new + 1
+                for t in run:
+                    masks[t][masks[t] == r.label] = label
+            rows.append((label, run[0], run[-1], parent, k == 0))
+        last[int(r.label)] = label
+    out = [(i, t1, t2, last.get(int(p), p) if first else p)
+           for i, t1, t2, p, first in rows]
+    return masks, pd.DataFrame(out, columns=["label", "t1", "t2", "parent"])
+
+
 def track_scores(gt_masks, gt_lineage, pred_masks, pred_lineage,
                  work_dir="ctc_eval") -> dict:
     """Compute tracking metrics (CTC TRA / DET, division F1) with traccuracy.
 
     Both results are written as Cell Tracking Challenge folders in
-    `work_dir` and compared by `traccuracy`.
+    `work_dir` and compared by `traccuracy`. Tracks may miss frames (gaps
+    closed by `clean_tracks`): the link across the gap is scored too.
 
     Parameters
     ----------
@@ -309,8 +362,11 @@ def track_scores(gt_masks, gt_lineage, pred_masks, pred_lineage,
     from traccuracy.metrics import CTCMetrics, DivisionMetrics
 
     w = Path(work_dir)
-    write_ctc(gt_masks, gt_lineage, w / "gt", "man_track.txt")
-    write_ctc(pred_masks, pred_lineage, w / "pred", "res_track.txt")
+    for old in (*w.glob("gt/mask*.tif"), *w.glob("pred/mask*.tif")):
+        old.unlink()  # a longer movie scored here before
+    write_ctc(*_split_gaps(gt_masks, gt_lineage), w / "gt", "man_track.txt")
+    write_ctc(*_split_gaps(pred_masks, pred_lineage), w / "pred",
+              "res_track.txt")
     gt = load_ctc_data(str(w / "gt"), str(w / "gt" / "man_track.txt"))
     pr = load_ctc_data(str(w / "pred"), str(w / "pred" / "res_track.txt"))
     try:
