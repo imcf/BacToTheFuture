@@ -6,19 +6,21 @@ with `pip install 'bactothefuture[stardist]'`. There is no general
 pretrained 3D model: train one on your data (StarDist docs) and pass its
 folder.
 
-With `opp=True`, `segment_stardist` fuses the overlapping star-convex
-pieces of one cell (OPP, package `merge-stardist-masks`) instead of
-non-maximum suppression, so that long, non-star-convex bacteria are not
-cut. Install `merge-stardist-masks` as well (Python < 3.13, numpy < 2).
+With `opp=True`, `segment_stardist` joins the overlapping star-convex
+pieces of one cell (OPP) instead of keeping a single piece, so that long,
+non-star-convex bacteria are not cut. A 3D network trained on real
+biofilms is available: `bactothefuture.datasets.download_stardist_opp`.
 
 Contents:
 
 - `load_stardist`: load a pretrained or custom model.
 - `segment_stardist`: segment a 2D image or 3D volume.
+- `fuse_shapes`: the OPP step alone.
 """
 
 from __future__ import annotations
 
+import heapq
 from pathlib import Path
 
 import numpy as np
@@ -63,7 +65,7 @@ def load_stardist(model: str = "2D_versatile_fluo", ndim: int = 2):
 def segment_stardist(model, img: np.ndarray, prob_thresh=None,
                      nms_thresh=None, n_tiles=None,
                      normalize: bool = True, opp: bool = False,
-                     opp_kwargs: dict | None = None,
+                     opp_patience: int = 30,
                      **kwargs) -> np.ndarray:
     """Segment a 2D image or 3D volume with StarDist.
 
@@ -86,11 +88,9 @@ def segment_stardist(model, img: np.ndarray, prob_thresh=None,
     opp : bool, optional
         Fuse overlapping predictions (OPP, Jelli et al. 2023) instead of
         non-maximum suppression, for long or curved cells (default False).
-    opp_kwargs : dict or None, optional
-        Options of `naive_fusion`, e.g. `no_slicing=True` if very long,
-        curved filaments come out truncated. `max_full_overlaps` is set to
-        30 here (the package's 2 cuts long rods); raise it if cells are
-        still cut (default None).
+    opp_patience : int, optional
+        See `patience` in `fuse_shapes`; raise it if long cells are still
+        cut (default 30).
     **kwargs
         Passed to `predict_instances`, or to `predict` with `opp=True`.
 
@@ -106,8 +106,7 @@ def segment_stardist(model, img: np.ndarray, prob_thresh=None,
 
     Notes
     -----
-    With `opp=True` at most 65535 cells per image can be labelled, and
-    some label numbers may be unused.
+    With `opp=True` some label numbers may be unused.
 
     References
     ----------
@@ -134,7 +133,7 @@ def segment_stardist(model, img: np.ndarray, prob_thresh=None,
     x = norm(img) if normalize else np.asarray(img, np.float32)
     if opp:
         return _segment_opp(model, x, prob_thresh, n_tiles,
-                            opp_kwargs or {}, kwargs)
+                            opp_patience, kwargs)
     lab, _ = model.predict_instances(x, prob_thresh=prob_thresh,
                                      nms_thresh=nms_thresh,
                                      n_tiles=n_tiles, **kwargs)
@@ -142,7 +141,7 @@ def segment_stardist(model, img: np.ndarray, prob_thresh=None,
 
 
 def _segment_opp(model, x: np.ndarray, prob_thresh, n_tiles,
-                 opp_kwargs: dict, predict_kwargs: dict) -> np.ndarray:
+                 patience: int, predict_kwargs: dict) -> np.ndarray:
     """Predict with StarDist and fuse the overlapping shapes (OPP).
 
     Parameters
@@ -155,8 +154,8 @@ def _segment_opp(model, x: np.ndarray, prob_thresh, n_tiles,
         Object probability threshold; None = the model's default.
     n_tiles : tuple or None
         Tiles per axis.
-    opp_kwargs : dict
-        Options of `naive_fusion`.
+    patience : int
+        See `fuse_shapes`.
     predict_kwargs : dict
         Options of `model.predict`.
 
@@ -165,7 +164,6 @@ def _segment_opp(model, x: np.ndarray, prob_thresh, n_tiles,
     np.ndarray
         Labels (int32), same spatial shape as `x`.
     """
-    fusion = require("merge_stardist_masks.naive_fusion")
     grid = tuple(int(g) for g in model.config.grid)
     rays = None
     if len(grid) == 3:
@@ -175,12 +173,130 @@ def _segment_opp(model, x: np.ndarray, prob_thresh, n_tiles,
     if prob_thresh is None:
         prob_thresh = model.thresholds.prob
     prob, dist = model.predict(x, n_tiles=n_tiles, **predict_kwargs)[:2]
-    # The package stops growing a cell after `max_full_overlaps` + 1
-    # candidates in a row add nothing; along a rod this happens early.
-    opts = {"max_full_overlaps": 30, **opp_kwargs}
-    # picks the isotropic or anisotropic grid version itself
-    lab = fusion.naive_fusion(dist, prob, rays, prob_thresh=prob_thresh,
-                              grid=grid, **opts)
-    # the output is (prediction shape x grid), which can exceed the image
-    shape = x.shape[:len(grid)]
-    return np.asarray(lab)[tuple(slice(s) for s in shape)].astype(np.int32)
+    return fuse_shapes(prob, dist, x.shape[:len(grid)], grid, prob_thresh,
+                       rays, patience)
+
+
+def fuse_shapes(prob: np.ndarray, dist: np.ndarray, shape: tuple,
+                grid: tuple, prob_thresh: float = 0.5, rays=None,
+                patience: int = 30) -> np.ndarray:
+    """Join the overlapping shapes StarDist predicts for one cell (OPP).
+
+    Starting from the most probable point, the shapes predicted at the
+    points inside the cell are added one after the other, most probable
+    first, until they add nothing new. Then the next cell starts, among
+    the points no cell covers yet.
+
+    Parameters
+    ----------
+    prob : np.ndarray
+        Object probability of every grid point.
+    dist : np.ndarray
+        Distances to the border along the rays (last axis).
+    shape : tuple of int
+        Shape of the image.
+    grid : tuple of int
+        Step between the grid points, per axis.
+    prob_thresh : float, optional
+        Points below are not used (default 0.5).
+    rays : stardist.rays3d.Rays_Base or None, optional
+        Rays of a 3D model (default None, 2D).
+    patience : int, optional
+        A cell is complete after this many shapes in a row, plus one, that
+        add nothing (default 30). The published 2 cuts long rods.
+
+    Returns
+    -------
+    np.ndarray
+        Labels (int32), 0 = background.
+
+    References
+    ----------
+    Method of Jelli et al. (2023), doi:10.1111/mmi.15064, as in their
+    package merge-stardist-masks (MIT licence, (c) Niklas Netter).
+
+    See Also
+    --------
+    segment_stardist : Prediction and this step in one call.
+
+    Examples
+    --------
+    >>> from bactothefuture.segment.stardist import fuse_shapes
+    >>> prob, dist = model.predict(x)  # doctest: +SKIP
+    >>> labels = fuse_shapes(prob, dist, x.shape, (2, 2))  # doctest: +SKIP
+    """
+    prob = np.asarray(prob)
+    step = np.asarray(grid)
+    shape = np.asarray(shape)
+    if rays is None:
+        polygons = require("stardist.geometry").polygons_to_label
+        angles = np.linspace(0, 2 * np.pi, dist.shape[-1], endpoint=False)
+        ends = np.stack([np.sin(angles), np.cos(angles)], 1)
+    else:
+        polyhedron = require("stardist.geometry").polyhedron_to_label
+        ends = np.asarray(rays.vertices)
+
+    index = np.argwhere(prob > prob_thresh)
+    order = np.argsort(-prob[tuple(index.T)], kind="stable")
+    index = index[order]  # most probable first
+    points = index * step
+    inside = (points < shape).all(1)
+    index, points = index[inside], points[inside]
+    dists = np.maximum(dist[tuple(index.T)], 1e-3).astype(np.float32)
+    rank = np.full(prob.shape, -1, np.int64)
+    rank[tuple(index.T)] = np.arange(len(index))
+
+    def draw(i):
+        """Shape predicted at point `i`: its box and its mask in it."""
+        reach = dists[i][:, None] * ends
+        lo = np.maximum(points[i] + np.floor(reach.min(0)).astype(int) - 1,
+                        0)
+        hi = np.minimum(points[i] + np.ceil(reach.max(0)).astype(int) + 2,
+                        shape)
+        size, centre = tuple(int(n) for n in hi - lo), (points[i] - lo)[None]
+        if rays is None:
+            m = polygons(dists[i][None], centre, size)
+        else:
+            m = polyhedron(dists[i][None], centre, rays, size, verbose=False)
+        return tuple(slice(a, b) for a, b in zip(lo, hi)), m > 0
+
+    labels = np.zeros(shape, np.int32)
+    cell = np.zeros(shape, bool)  # the cell under construction
+    free = np.ones(len(index), bool)
+    n = 0
+    for first in range(len(index)):
+        if not free[first]:
+            continue
+        n += 1
+        queue, queued, boxes, useless, i = [], {first}, [], 0, first
+        while True:
+            free[i] = False
+            box, m = draw(i)
+            if (m & ~cell[box]).any():
+                useless = 0
+                cell[box] |= m
+                boxes.append(box)
+                # points of the grid the new shape covers
+                start = [-(-b.start // g) for b, g in zip(box, step)]
+                on_grid = tuple(slice(a * g - b.start, None, g) for a, b, g
+                                in zip(start, box, step))
+                part = m[on_grid]
+                at = tuple(slice(a, a + k)
+                           for a, k in zip(start, part.shape))
+                for j in rank[at][part]:
+                    if j >= 0 and free[j] and j not in queued:
+                        queued.add(j)
+                        heapq.heappush(queue, j)
+            elif i != first:
+                useless += 1
+            if not queue or useless > patience:
+                break
+            i = heapq.heappop(queue)
+        free[list(queued)] = False
+        if boxes:
+            box = tuple(slice(min(b[k].start for b in boxes),
+                              max(b[k].stop for b in boxes))
+                        for k in range(len(shape)))
+            labels[box][cell[box] & (labels[box] == 0)] = n
+            cell[box] = False
+    return labels

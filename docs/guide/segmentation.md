@@ -21,7 +21,7 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 | `spots` | Laplacian-of-Gaussian seeds, watershed on intensity | core |
 | `omnipose` | Omnipose network (rods, filaments, 2D and 3D) | `omnipose`, GPU advised |
 | `cellpose` | Cellpose / Cellpose-SAM | `cellpose`, GPU advised |
-| `stardist` | StarDist 2D / 3D star-convex polygons; with `opp=True` for long cells | `stardist`, `stardist-opp` |
+| `stardist` | StarDist 2D / 3D star-convex polygons; with `opp=True` for long cells | `stardist` |
 | `bcm3d` | BCM3D 2.0 CNN + two-round seeded watershed | `bcm3d`, GPU |
 | `delta` | DeLTA U-Net, 2D phase contrast | `delta` |
 
@@ -37,8 +37,7 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 - **stardist with `opp=True`**: StarDist describes a cell by rays from one
   point, which cannot reach the ends of a long or curved bacterium. OPP
   (Jelli et al. 2023, [doi](https://doi.org/10.1111/mmi.15064)) joins the
-  overlapping pieces of each cell instead of keeping one. It needs the
-  `stardist-opp` extra, in its own environment (Python < 3.13, numpy < 2).
+  overlapping pieces of each cell instead of keeping one.
 - **bcm3d**: the BCM3D 2.0 network and its two-round seeded watershed, for
   dense 3D biofilms at 100 nm voxels. A PyTorch port reads the original
   Keras weights, so it runs on the GPU on Windows too

@@ -38,7 +38,6 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `omnipose`   | Omnipose segmentation                         |
 | `cellpose`   | Cellpose / Cellpose-SAM segmentation          |
 | `stardist`   | StarDist 2D / 3D segmentation                 |
-| `stardist-opp`| StarDist for long cells (Py < 3.13, numpy < 2)|
 | `bcm3d`      | BCM3D 2.0 network (PyTorch port, GPU)         |
 | `bcm3d-tf`   | BCM3D 2.0 original CSBDeep / TensorFlow model |
 | `trackastra` | Trackastra transformer tracking               |
@@ -48,7 +47,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
 | `notebook`   | Jupyter orthogonal slice viewer               |
-| `all`        | everything above, except `stardist`, `stardist-opp`, `bcm3d-tf`, `delta` and `tabulatrack` |
+| `all`        | everything above, except `stardist`, `bcm3d-tf`, `delta` and `tabulatrack` |
 
 - A CUDA GPU speeds up the deep-learning backends but is never required.
 

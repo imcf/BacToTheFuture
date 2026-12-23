@@ -41,15 +41,6 @@ io = [
 omnipose = ["omnipose", "ncolor<2"]
 cellpose = ["cellpose>=3"]
 stardist = ["stardist>=0.9", "tensorflow-cpu"]
-# StarDist with OPP, for long cells. The OPP package needs numpy < 2, which
-# newer tensorflow and keras do not support: keep it in its own environment
-stardist-opp = [
-    "bactothefuture[stardist]",
-    "merge-stardist-masks==0.2.4; python_version < '3.13'",
-    "numpy<2; python_version < '3.13'",
-    "tensorflow-cpu<2.22; python_version < '3.13'",
-    "keras<3.13; python_version < '3.13'",
-]
 # BCM3D 2.0: PyTorch port of the CARE net (GPU); csbdeep for the original.
 bcm3d = ["torch>=2.1", "h5py"]
 bcm3d-tf = ["csbdeep>=0.8", "tensorflow-cpu", "h5py"]
