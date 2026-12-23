@@ -8,7 +8,9 @@ truth: TRA, link accuracy (LNK), wrong / missed links, division F1.
 | --- | --- |
 | `lap` | LAP with the pipeline defaults (3 um steps, 1-frame gaps) |
 | `lap_auto` | LAP, steps up to 1.5 median cell lengths |
-| `trackastra` | Trackastra, pretrained "ctc" model |
+| `joint` | links and divisions chosen together |
+| `btrack` | btrack, for fast gliding cells |
+| `trackastra` | Trackastra, pretrained model |
 | `ultrack` | Ultrack on maps made from the masks |
 | `tabulatrack` | TabulaTrack, synthetic context made from the stack |
 | `tabulatrack_bank` | TabulaTrack, generic CTC context bank |
@@ -52,8 +54,8 @@ from bactothefuture.evaluate import track_scores
 
 from simulate_biofilm import biofilm
 
-TRACKERS = ("lap", "lap_auto", "trackastra", "ultrack", "tabulatrack",
-            "tabulatrack_bank")
+TRACKERS = ("lap", "lap_auto", "joint", "trackastra", "ultrack",
+            "tabulatrack", "tabulatrack_bank", "btrack")
 
 # synthetic movies: 0.1 um voxels, rods ~0.9 um wide
 SCENARIOS = {
@@ -124,8 +126,8 @@ def tracker_args(name: str, masks: np.ndarray, voxel, device: str):
         return "lap", dict(max_step_um=1.5 * length, max_gap=1)
     if name == "trackastra":
         return "trackastra", dict(device=device)
-    if name == "ultrack":
-        return "ultrack", {}
+    if name in ("joint", "ultrack", "btrack"):
+        return name, {}
     if name == "tabulatrack":
         return "tabulatrack", dict(device=device)
     if name == "tabulatrack_bank":

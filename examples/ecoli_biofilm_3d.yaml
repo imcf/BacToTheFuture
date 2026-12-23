@@ -25,7 +25,7 @@ register:
   enabled: true           # remove colony / stage drift
 
 track:
-  method: trackastra
+  method: trackastra      # or joint: better on simulated biofilms, no GPU
   params:
     device: cuda
     batch_size: 1         # >1 can hit the Windows GPU watchdog
