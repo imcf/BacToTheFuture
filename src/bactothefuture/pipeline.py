@@ -1,7 +1,8 @@
 """End-to-end pipeline driven by a YAML (or JSON / dict) configuration.
 
 load -> resample / preprocess -> segment -> clean labels -> register ->
-track -> clean tracks -> measure -> growth, cluster, motility -> export.
+repair masks -> track -> clean tracks -> measure -> growth, cluster,
+motility, suspects -> export.
 
 Each step's results are cached in `<output>/cache/<step>_<hash>`; the
 hash covers every setting the step depends on, so rerunning after a change
@@ -64,9 +65,11 @@ DEFAULTS: dict = {
         "fill_holes": True,
     },
     "register": {"enabled": False, "downsample": 2},
+    "repair": None,            # options of repair_masks ({} = all on)
     "track": {
         "method": "lap",
         "params": {"max_step_um": 3.0, "max_gap": 1},
+        "corrected": None,     # folder of tracks corrected in napari
     },
     "clean": None,             # options of clean_tracks, or null
     "analysis": {
@@ -75,6 +78,8 @@ DEFAULTS: dict = {
         "motility": True,
         "poles": True,         # old and new pole of every rod
         "skeleton": False,     # centre-line length (curved cells)
+        "suspects": True,      # list the places to check by eye
+        "biofilm": False,      # True, or options such as radius_um
     },
     "output": {
         "dir": "bttf_output",
@@ -205,7 +210,12 @@ class Pipeline:
     tracks : pd.DataFrame or None
         One row per track, after `analyse`.
     summary : pd.DataFrame or None
-        One row per frame, after `analyse` (needs `analysis.link_um`).
+        One row per frame, after `analyse` (needs `analysis.link_um` or
+        `analysis.biofilm`).
+    repairs : pd.DataFrame or None
+        What `repair` changed in the masks.
+    suspects : pd.DataFrame or None
+        Places to check by eye, after `analyse`.
     voxel : tuple of float or None
         Voxel size in um, after `load`.
 
@@ -241,6 +251,7 @@ class Pipeline:
         self.cache = self.out / "cache"
         self.imgs = self.masks = self.tracked = self.lineage = None
         self.cells = self.tracks = self.summary = None
+        self.repairs = self.suspects = None
         self.voxel = None
         self._keys: dict = {}
         self._truth = None
@@ -521,12 +532,51 @@ class Pipeline:
         apply_drift(self.masks, self.shifts, labels=True)
         return self
 
+    def repair(self):
+        """Repair the masks with the frames before and after (if set).
+
+        Does nothing unless the `repair` section is set. Otherwise
+        replaces `masks` and sets `repairs`, the table of the changes.
+
+        Returns
+        -------
+        Pipeline
+            `self`.
+        """
+        from .repair import repair_masks
+
+        if self.masks is None:
+            self.segment()
+        if not hasattr(self, "shifts"):
+            self.register()
+        cr = self.cfg["repair"]
+        if cr is None or cr is False:
+            self.repairs = pd.DataFrame()
+            return self
+        d = self._dir("repair", segment=self._keys.get("segment"),
+                      register=self.cfg["register"], repair=cr)
+        hit = self._load(d, "masks.tif", "repairs.csv")
+        if hit is not None:
+            self.masks, self.repairs = hit[0].astype(np.int32), hit[1]
+            return self
+        self.masks, self.repairs = repair_masks(
+            self.masks, self.imgs, self.voxel, **(cr if cr is not True
+                                                  else {}))
+        if d is not None:
+            import tifffile
+
+            tifffile.imwrite(d / "masks.tif", self.masks)
+            self.repairs.to_csv(d / "repairs.csv", index=False)
+        return self
+
     def track(self):
         """Track, then optionally clean divisions and gaps.
 
         Tracks with `track.method`, then applies `clean_tracks` when the
         `clean` section is set. A warning lists lineage problems found by
-        `validate_lineage`. Sets `lineage` and `tracked`.
+        `validate_lineage`. With `track.corrected`, reads the tracks that
+        were corrected and saved in napari instead (see `view`). Sets
+        `lineage` and `tracked`.
 
         Returns
         -------
@@ -535,13 +585,25 @@ class Pipeline:
         """
         from .track import clean_tracks, track, validate_lineage
 
-        if self.masks is None:
-            self.segment()
-        if not hasattr(self, "shifts"):
-            self.register()
+        if self.repairs is None:
+            self.repair()
         ct, cc = self.cfg["track"], self.cfg["clean"]
+        if ct["corrected"]:
+            folder = Path(ct["corrected"])
+            hit = self._load(folder, "lineage.csv", "tracked.tif")
+            if hit is None:
+                raise ValueError(f"no corrected tracks in {folder}")
+            self.lineage, self.tracked = hit
+            self.tracked = self.tracked.astype(np.int32)
+            if self.tracked.shape != self.imgs.shape:
+                raise ValueError(f"the tracks in {folder} do not have the "
+                                 "shape of the movie: were frames or crop "
+                                 "changed?")
+            self._check_corrected(folder)
+            return self
         d = self._dir("track", segment=self._keys.get("segment"),
-                      register=self.cfg["register"], track=ct, clean=cc)
+                      register=self.cfg["register"], track=ct, clean=cc,
+                      **self._track_inputs())
         hit = self._load(d, "lineage.csv", "tracked.tif")
         if hit is not None:
             self.lineage, self.tracked = hit
@@ -575,11 +637,72 @@ class Pipeline:
             tifffile.imwrite(d / "tracked.tif", self.tracked)
         return self
 
+    def _made_from(self) -> dict:
+        """Return the settings that decide where the voxels of a movie are.
+
+        Returns
+        -------
+        dict
+            Saved next to corrected tracks, which only fit the same
+            settings.
+        """
+        ci = self.cfg["input"]
+        return {**{k: ci[k] for k in ("scene", "voxel_um", "frames",
+                                      "crop")},
+                "iso_um": self.cfg["preprocess"]["iso_um"],
+                "register": self.cfg["register"]}
+
+    def _check_corrected(self, folder: Path) -> None:
+        """Raise if corrected tracks were made with other settings.
+
+        Parameters
+        ----------
+        folder : Path
+            Folder of the tracks.
+        """
+        saved = folder / "made_from.json"
+        now = json.loads(json.dumps(self._made_from()))
+        if saved.exists():
+            old = json.loads(saved.read_text())
+            other = [k for k in now if old.get(k) != now[k]]
+            if other:
+                raise ValueError(
+                    f"the tracks in {folder} were corrected with other "
+                    f"settings for {', '.join(other)}: use the same ones")
+        on = self.masks > 0
+        n = np.count_nonzero(on)
+        same = np.count_nonzero(on & (self.tracked > 0))
+        if n and same < 0.7 * n:
+            import warnings
+
+            warnings.warn(f"the tracks in {folder} cover only "
+                          f"{same / n:.0%} of the masks: do they belong to "
+                          "this movie?")
+
+    def _track_inputs(self) -> dict:
+        """Return what else the tracks depend on, for the cache key.
+
+        Returns
+        -------
+        dict
+            The repair of the masks, and the contents of folders with
+            examples for TabulaTrack: they can change under the same name.
+        """
+        out = {}
+        if "repair" in self._keys:
+            out["repair"] = self._keys["repair"]
+        context = self.cfg["track"].get("params", {}).get("context", "auto")
+        for c in context if isinstance(context, list) else [context]:
+            info = Path(str(c), "info.json")
+            if info.exists():
+                out.setdefault("examples", []).append(info.read_text())
+        return out
+
     def analyse(self):
         """Measure cells and tracks: growth, clusters, motility, poles.
 
-        Sets `cells`, `tracks` and (when `analysis.link_um` is set)
-        `summary`.
+        Sets `cells`, `tracks`, `suspects` and (when `analysis.link_um` or
+        `analysis.biofilm` is set) `summary`.
 
         Returns
         -------
@@ -591,10 +714,14 @@ class Pipeline:
         from .measure import classify_shape, track_table
         from .track import add_generations
         from .motion import add_motion, track_motility
+        from .maps import add_architecture, biofilm_shape
         from .poles import track_poles
+        from .suspects import find_suspects
 
         if self.tracked is None:
             self.track()
+        if not self.tracked.any():
+            raise ValueError("no cells to analyse: check the segmentation")
         ca = self.cfg["analysis"]
         dt = self.cfg["input"]["dt_s"]
         df = track_table(self.tracked, self.voxel,
@@ -611,6 +738,18 @@ class Pipeline:
             self.summary = summary_per_frame(df, dt)
         else:
             df = add_motion(df, dt)
+        if ca["biofilm"] not in (None, False):
+            opts = {} if ca["biofilm"] is True else ca["biofilm"]
+            df = add_architecture(df, self.tracked, self.voxel, **{
+                k: v for k, v in opts.items() if k != "base_um"})
+            shape = biofilm_shape(self.tracked, self.voxel, **{
+                k: v for k, v in opts.items() if k != "radius_um"})
+            shape = shape.set_index("t")
+            if self.summary is None:
+                self.summary = shape
+            else:
+                self.summary = self.summary.join(
+                    shape.drop(columns="n_cells"), how="outer")
         if ca["growth"]:
             df["growth_per_h"] = instantaneous_growth(df, dt)
         self.cells = df
@@ -618,12 +757,53 @@ class Pipeline:
             self.lineage.rename(columns={"label": "track_id"})
         if ca["motility"]:
             tr = tr.merge(track_motility(df, dt), on="track_id", how="left")
+        poles = None
         if ca["poles"]:
             tips, poles = track_poles(self.tracked, self.lineage, self.voxel)
             self.cells = df.merge(tips, on=["track_id", "t"], how="left")
             tr = tr.merge(poles, on="track_id", how="left")
         self.tracks = tr
+        if ca["suspects"]:
+            self.suspects = find_suspects(self.tracked, self.lineage,
+                                          self.voxel, df, poles,
+                                          shifts=self.shifts)
         return self
+
+    def view(self, run: bool = True):
+        """Open the results in napari, to check and correct them.
+
+        Runs the steps that are missing. The panel "Check and correct"
+        goes through `suspects`; what it saves goes to `corrected` in the
+        output folder. Set `track.corrected` to that folder to analyse the
+        corrected tracks, or add `corrected/examples` to the `context` of
+        TabulaTrack to learn from them.
+
+        Parameters
+        ----------
+        run : bool, optional
+            Wait until the window is closed (default True).
+
+        Returns
+        -------
+        napari.Viewer
+            The viewer.
+        """
+        from ._utils import require
+        from .viz.napari import show
+
+        napari = require("napari")
+        if self.cells is None:
+            self.analyse()
+        suspects = self.suspects
+        if suspects is None:
+            suspects = pd.DataFrame()
+        viewer = show(self.imgs, self.masks, self.tracked, self.cells,
+                      self.lineage, self.voxel, suspects=suspects,
+                      folder=self.out / "corrected",
+                      made_from=self._made_from())
+        if run:
+            napari.run()
+        return viewer
 
     def export(self):
         """Write tables, TIFFs, CTC folder and TrackMate XML.
@@ -646,6 +826,10 @@ class Pipeline:
         self.lineage.to_csv(o / "lineage.csv", index=False)
         if self.summary is not None:
             self.summary.to_csv(o / "per_frame.csv")
+        for name in ("repairs", "suspects"):
+            tab = getattr(self, name)
+            if tab is not None and len(tab.columns):
+                tab.to_csv(o / f"{name}.csv", index=False)
         if co["tif"]:
             save_tif(o / "masks.tif", self.masks, axes, self.voxel)
             save_tif(o / "tracked.tif", self.tracked, axes, self.voxel)
@@ -682,14 +866,15 @@ class Pipeline:
                 "n_true_tracks": len(lin)}
 
     def run(self):
-        """Run all steps: load, segment, register, track, analyse, export.
+        """Run all steps, from `load` to `export`.
 
         Returns
         -------
         Pipeline
             `self`.
         """
-        names = ["Load", "Segment", "Register", "Track", "Analyse", "Export"]
+        names = ["Load", "Segment", "Register", "Repair", "Track", "Analyse",
+                 "Export"]
         steps = Steps(names)
         for name in names:
             steps(name)

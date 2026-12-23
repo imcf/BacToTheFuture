@@ -8,7 +8,7 @@ second classifier flags divisions. The bacteria preset does not bridge
 missing frames (`clean_tracks` does; or pass `gap_bridge=4.0`).
 
 Two things differ from plain TabulaTrack: the drift between frames comes
-from the area covered by the cells (`_mask_shifts`) and, with a synthetic
+from the area covered by the cells (`colony.mask_shifts`) and, with a synthetic
 context, the scorer does not see brightness (`use_intensity`).
 
 The context decides the quality. With `context="auto"` it is made for
@@ -42,6 +42,7 @@ import numpy as np
 
 from .._utils import cache_dir as _cache_dir
 from .._utils import log, require
+from .colony import mask_shifts
 
 
 def track_tabulatrack(imgs: np.ndarray, masks: np.ndarray, voxel_um=1.0,
@@ -67,7 +68,8 @@ def track_tabulatrack(imgs: np.ndarray, masks: np.ndarray, voxel_um=1.0,
     context : str or Path or list, optional
         Labelled links: `"auto"` (synthetic movies that mimic this
         stack), `"bank"` (the CTC context bank of the paper: generic,
-        ignores the voxel size), the path of a context GEFF
+        ignores the voxel size), a folder of corrected tracks
+        (`save_examples`), the path of a context GEFF
         (`tabulatrack.io.from_tracks` or `from_ctc`), or a list of these,
         pooled (default "auto").
     n_synthetic : int, optional
@@ -170,6 +172,10 @@ def track_tabulatrack(imgs: np.ndarray, masks: np.ndarray, voxel_um=1.0,
                 contexts.append(_edge_data(None, use_intensity,
                                            load_bank("ctc")))
                 continue
+            elif Path(c, "info.json").exists():
+                paths = [_example_context(c, voxel_um, masks.ndim - 1,
+                                          work / f"examples_{len(contexts)}"
+                                          )]
             else:
                 paths = [Path(c)]
             contexts += [_edge_data(p, use_intensity) for p in paths]
@@ -313,6 +319,44 @@ def _write_images(path: Path, imgs: np.ndarray) -> Path:
     return path
 
 
+def _example_context(folder, voxel_um, nd: int, out: Path) -> Path:
+    """Turn a folder of `save_examples` into a context GEFF.
+
+    Parameters
+    ----------
+    folder : str or Path
+        The folder.
+    voxel_um : float or sequence of float
+        Voxel size of the movie to track, which must be the same.
+    nd : int
+        2 or 3, dimensions of the movie to track.
+    out : Path
+        Folder for the GEFF.
+
+    Returns
+    -------
+    Path
+        The GEFF.
+    """
+    import tracksdata as td
+
+    from .edit import load_examples
+
+    imgs, tracked, _, info = load_examples(folder)
+    want = np.broadcast_to(voxel_um, nd)
+    if tracked.ndim - 1 != nd or not np.allclose(
+            info["voxel_um"], want, rtol=0.05):
+        raise ValueError(
+            f"the examples in {folder} have voxels of {info['voxel_um']} "
+            f"um, the movie {want.tolist()} um: they must be the same")
+    out.mkdir(parents=True, exist_ok=True)
+    return _candidates(
+        tracked, _write_images(out / "images.tif", imgs),
+        out / "examples.geff",
+        td.graph.IndexedRXGraph.from_ctc(Path(folder) / "tracks"),
+        info["first_frame"])
+
+
 def _candidates(masks: np.ndarray, img_path: Path, out: Path, gt=None,
                 start: int = 0) -> Path:
     """Write the candidate links of a movie, and its drift next to them.
@@ -339,59 +383,13 @@ def _candidates(masks: np.ndarray, img_path: Path, out: Path, gt=None,
 
     masks = np.asarray(masks, np.int32)
     _side_file(out).write_text(json.dumps(
-        {"start": start, "drift": _mask_shifts(masks).tolist()}))
+        {"start": start, "drift": mask_shifts(masks).tolist()}))
     return candidate_graph(masks, img_path, out, gt_graph=gt, overwrite=True)
 
 
 def _side_file(geff: Path) -> Path:
     """Return the path of the file with the drift of a candidate GEFF."""
     return geff.with_name(geff.stem + "_drift.json")
-
-
-def _mask_shifts(masks: np.ndarray) -> np.ndarray:
-    """Measure the y / x drift from each frame to the next.
-
-    Finds the shift that best overlays the areas covered by cells (seen
-    from above). A division leaves the covered area in place, whereas it
-    moves every centroid by a quarter of a cell: matching centroids, as
-    TabulaTrack does, fails when many cells divide at once. Every cell
-    has the same weight, so one large object (a clump, a missed cell)
-    does not decide for the others.
-
-    Parameters
-    ----------
-    masks : np.ndarray
-        T(Z)YX labels.
-
-    Returns
-    -------
-    np.ndarray
-        Displacement (y, x) from frame t to t + 1 in voxels, shape (T, 2);
-        0 next to an empty frame and for the last frame.
-    """
-    from scipy import fft
-    from scipy import ndimage as ndi
-
-    out = np.zeros((len(masks), 2))
-    size = [fft.next_fast_len(2 * n, real=True) for n in masks.shape[-2:]]
-    prev = None
-    for t, frame in enumerate(masks):
-        ids, where, count = np.unique(frame, return_inverse=True,
-                                      return_counts=True)
-        weight = np.where(ids > 0, count ** -0.5, 0).astype(np.float32)
-        area = weight[where].reshape(frame.shape)
-        if area.ndim == 3:
-            area = area.sum(0)
-        cur = None
-        if area.any():
-            cur = fft.rfft2(ndi.gaussian_filter(area, 1), size)
-        if prev is not None and cur is not None:
-            score = fft.irfft2(cur * np.conj(prev), size)
-            best = np.unravel_index(score.argmax(), score.shape)
-            out[t - 1] = [b - n if b > n // 2 else b
-                          for b, n in zip(best, size)]
-        prev = cur
-    return out
 
 
 def _edge_data(geff: Path | None, use_intensity: bool, data=None):
@@ -439,7 +437,7 @@ def _set_drift(data, shifts: np.ndarray, raw: np.ndarray) -> None:
     data : tabulatrack.features.EdgeData
         Links with TabulaTrack's drift correction.
     shifts : np.ndarray
-        Drift from `_mask_shifts`.
+        Drift from `colony.mask_shifts`.
     raw : np.ndarray
         The same rows without correction (source and target features).
     """

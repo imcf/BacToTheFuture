@@ -4,6 +4,7 @@ Subcommands:
 
 ```text
 bttf run config.yaml          run a pipeline
+bttf view config.yaml         check and correct the tracks in napari
 bttf init-config config.yaml  write a commented template
 bttf demo out_dir             synthetic movie through the pipeline
 bttf info movie.czi           shape, voxel size, channels
@@ -51,16 +52,51 @@ def _run(a) -> int:
     int
         Exit code (0).
     """
-    from .pipeline import Pipeline
-
-    p = Pipeline(a.config)
-    if a.output:
-        p.cfg["output"]["dir"] = a.output
-        p.out = Path(a.output)
-        p.out.mkdir(parents=True, exist_ok=True)
-        p.cache = p.out / "cache"
-    p.run()
+    p = _pipeline(a).run()
     print(f"{len(p.lineage)} tracks -> {p.out.resolve()}")
+    return 0
+
+
+def _pipeline(a):
+    """Build the pipeline of `bttf run` and `bttf view`.
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Parsed arguments: `config` and optional `output`.
+
+    Returns
+    -------
+    Pipeline
+        Not run yet.
+    """
+    from .pipeline import Pipeline, load_config
+
+    cfg = load_config(a.config)
+    if a.output:
+        cfg["output"]["dir"] = a.output
+    return Pipeline(cfg)
+
+
+def _view(a) -> int:
+    """Open the results of a config file in napari (`bttf view`).
+
+    Steps that were not run yet are run first.
+
+    Parameters
+    ----------
+    a : argparse.Namespace
+        Parsed arguments: `config` and optional `output`.
+
+    Returns
+    -------
+    int
+        Exit code (0).
+    """
+    from ._utils import require
+
+    require("napari")  # before a long computation, not after
+    _pipeline(a).view()
     return 0
 
 
@@ -159,8 +195,8 @@ def main(argv=None) -> int:
     """Run the `bttf` command line.
 
     Parses the arguments, enables progress logging unless `-q` is given
-    and calls the chosen subcommand (`run`, `init-config`, `demo`, `info`
-    or `download-bcm3d`).
+    and calls the chosen subcommand (`run`, `view`, `init-config`, `demo`,
+    `info` or `download-bcm3d`).
 
     Parameters
     ----------
@@ -196,6 +232,11 @@ def main(argv=None) -> int:
     r.add_argument("config", help="YAML / JSON configuration")
     r.add_argument("-o", "--output", help="override output.dir")
     r.set_defaults(fn=_run)
+
+    v = sub.add_parser("view", help="check and correct tracks in napari")
+    v.add_argument("config", help="YAML / JSON configuration")
+    v.add_argument("-o", "--output", help="override output.dir")
+    v.set_defaults(fn=_view)
 
     i = sub.add_parser("init-config", help="write a config template")
     i.add_argument("path", nargs="?", default="config.yaml")

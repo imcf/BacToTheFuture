@@ -57,10 +57,13 @@ bttf`):
 | Remove stage or colony drift | `estimate_drift`, `cluster_drift`, `apply_drift` |
 | Segment every frame | `get_segmenter`, `segment_stack` |
 | Clean the masks | `filter_by_size`, `merge_fragments`, `split_by_cores` |
+| Repair the masks with the frames before and after | `repair_masks` |
 | Track, with divisions and gap closing | `track`, `clean_tracks` |
+| Find and correct errors | `find_suspects`, `join_tracks`, `set_division`, `save_examples` |
 | Measure every cell in every frame | `measure_stack`, `track_table`, `classify_shape` |
 | Growth rates and cell cycles | `growth_rates`, `cell_cycles` |
 | Old and new poles, and their age | `track_poles`, `cell_poles` |
+| Depth, density and order in a biofilm | `add_architecture`, `biofilm_map`, `biofilm_shape` |
 | Speeds, MSD, persistence | `add_motion`, `msd`, `track_motility` |
 | Colony membership and escape events | `cluster_labels`, `escape_tracks`, `flow_cell_speeds` |
 | Score against hand-corrected crops | `seg_scores`, `division_scores`, `track_scores` |

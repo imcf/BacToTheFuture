@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .edit import (cut_track, join_tracks, load_examples,
+                   refresh_lineage, save_examples, set_division)
 from .lap import track_lap
 from .lineage import (add_generations, ancestors, children, clean_tracks,
                       descendants, filter_tracks, lineage_from_masks,
@@ -134,4 +136,6 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
 __all__ = ["METHODS", "track", "track_lap", "clean_tracks",
            "lineage_from_masks", "children", "ancestors", "descendants",
            "add_generations", "filter_tracks", "to_networkx",
-           "split_at_divisions", "validate_lineage"]
+           "split_at_divisions", "validate_lineage", "refresh_lineage",
+           "join_tracks", "set_division", "cut_track", "save_examples",
+           "load_examples"]

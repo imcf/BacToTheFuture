@@ -17,6 +17,7 @@ need:
 | `omnipose` | Omnipose segmentation |
 | `cellpose` | Cellpose / Cellpose-SAM segmentation |
 | `stardist` | StarDist 2D / 3D segmentation |
+| `stardist-opp` | StarDist for long cells (Python < 3.13, numpy < 2) |
 | `bcm3d` | BCM3D 2.0 network (PyTorch port, GPU) |
 | `bcm3d-tf` | BCM3D 2.0 original CSBDeep / TensorFlow model |
 | `trackastra` | Trackastra transformer tracking |
@@ -93,11 +94,13 @@ Swap any step: `bttf.get_segmenter("omnipose")`,
 | `tracks.csv` | one row per track: generation, cell cycle, birth / division size, doubling time, motility |
 | `lineage.csv` | track id, first / last frame, mother |
 | `per_frame.csv` | cells inside / outside the colony, exits, speeds |
+| `suspects.csv` | places to check by eye, worst first |
+| `repairs.csv` | what `repair` changed in the masks (if set) |
 | `masks.tif` | per-frame segmentation (ImageJ hyperstack) |
 | `tracked.tif` | masks relabelled by track id |
 | `tracks.xml` | TrackMate file (Fiji > Plugins > TrackMate) |
 | `ctc/` | Cell Tracking Challenge result folder |
 | `config_used.json` | the full configuration, defaults included |
 
-Open them in napari with `bactothefuture.viz.napari.show`, or plot them
+Open them in napari with `bttf view config.yaml`, or plot them
 with `bactothefuture.viz.plots` (see [Visualisation](guide/visualisation.md)).

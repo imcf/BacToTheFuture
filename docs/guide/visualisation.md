@@ -12,7 +12,9 @@ Opens images, masks and tracks (3D view for volumes, scaled in um) and
 docks a **track browser**: pick a track to centre on it, follow it through
 time and highlight its family (mother, daughters, siblings). Needs the
 `napari` extra. `add_track_browser` adds the browser to a viewer you built
-yourself; `bttf.tracks_to_napari` converts a track table to napari's
+yourself; with `suspects`, `show` also docks the panel to
+[check and correct](tracking.md#checking-and-correcting-by-hand) the tracks
+(`bttf view config.yaml` does all this). `bttf.tracks_to_napari` converts a track table to napari's
 tracks layer format.
 
 ## Jupyter

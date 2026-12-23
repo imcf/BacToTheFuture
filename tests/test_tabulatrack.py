@@ -84,19 +84,19 @@ def dividing_colony():
 
 def test_mask_shifts_survive_divisions():
     """The drift comes from the covered area, not from the centroids."""
-    from bactothefuture.track.tabulatrack import _mask_shifts
+    from bactothefuture.track.colony import mask_shifts
 
     m = dividing_colony()
-    np.testing.assert_array_equal(_mask_shifts(m), [[6, 7], [0, 0]])
+    np.testing.assert_array_equal(mask_shifts(m), [[6, 7], [0, 0]])
     vol = np.repeat(m[:, None], 5, axis=1)  # 3D: seen from above
-    np.testing.assert_array_equal(_mask_shifts(vol), [[6, 7], [0, 0]])
+    np.testing.assert_array_equal(mask_shifts(vol), [[6, 7], [0, 0]])
     gap = np.stack([m[0], 0 * m[0], m[1]])  # an empty frame
-    np.testing.assert_array_equal(_mask_shifts(gap), np.zeros((3, 2)))
+    np.testing.assert_array_equal(mask_shifts(gap), np.zeros((3, 2)))
 
 
 def test_mask_shifts_ignore_a_lost_clump():
     """One large object that comes and goes does not move the others."""
-    from bactothefuture.track.tabulatrack import _mask_shifts
+    from bactothefuture.track.colony import mask_shifts
 
     a, c = (np.zeros((400, 400), np.int32) for _ in range(2))
     for i, (y, x) in enumerate(np.random.default_rng(0).integers(
@@ -104,7 +104,7 @@ def test_mask_shifts_ignore_a_lost_clump():
         a[y:y + 14, x:x + 7] = c[y:y + 14, x:x + 7] = i + 1
     a[10:30, 300:360] = 11
     c[320:380, 330:350] = 11
-    assert np.abs(_mask_shifts(np.stack([a, c]))).max() <= 1
+    assert np.abs(mask_shifts(np.stack([a, c]))).max() <= 1
 
 
 @pytest.mark.parametrize("use_intensity", [None, True])
@@ -175,3 +175,19 @@ def test_pipeline_segment_synthetic(tmp_path):
     p.segment().track()
     assert len(p.lineage) > 0
     assert list((tmp_path / "out" / "cache").glob("tabulatrack_context_*"))
+
+
+def test_corrected_examples_as_context(tmp_path):
+    from bactothefuture.track.tabulatrack import _edge_data, _example_context
+
+    imgs, m, lin = b.synthetic_movie(n_t=6, shape=(24, 96, 96), n=6,
+                                     growth=0.3, seed=3)
+    f = b.save_examples(tmp_path / "ex", imgs, m, lin, 0.1, (1, 6))
+    data = _edge_data(_example_context(f, 0.1, 3, tmp_path / "c"), True)
+    # one right link per cell that has a past, in 4 steps
+    links = sum(len(np.unique(a)) - 1 for a in m[2:6])
+    assert int(np.sum(data.y)) == links
+    assert set(data.X[:, 0]) == {1, 2, 3, 4}     # frames of the movie
+    for voxel, nd in ((0.2, 3), (0.1, 2)):
+        with pytest.raises(ValueError, match="must be the same"):
+            _example_context(f, voxel, nd, tmp_path / "c")

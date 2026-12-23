@@ -30,11 +30,14 @@ Contents:
 | `preprocess` | Denoise, normalise, background and depth correction. |
 | `registration` | Drift estimation and correction. |
 | `segment` | Segmentation methods and the stack driver. |
+| `repair` | Correct masks with the frames before and after. |
+| `suspects` | List the places to check by eye. |
 | `labels` | Size filters, borders, holes, merge and split. |
 | `track` | Tracking, lineages and division handling. |
 | `measure` | Per-cell shape and intensity tables. |
 | `growth` | Growth rates and cell cycles. |
 | `poles` | Old and new poles of rods, and their age. |
+| `maps` | Biofilm architecture: depth, density, order, over time. |
 | `motion` | Mean squared displacement and motility. |
 | `cluster` | Colony (cluster) membership and escape tracks. |
 | `flow` | Cell speeds from optical flow, without tracking. |
@@ -66,21 +69,28 @@ from .labels import (drop_small_labels, fill_holes,  # noqa: E402
 from .measure import (classify_shape, measure, measure_stack,  # noqa: E402
                       track_table)
 from .motion import add_motion, fit_msd, msd, track_motility  # noqa: E402
+from .maps import (add_architecture, biofilm_map,  # noqa: E402
+                   biofilm_shape, plot_map)
 from .poles import cell_poles, track_poles  # noqa: E402
 from .pipeline import Pipeline, load_config, run  # noqa: E402
 from .preprocess import (apply_norm, norm_limits, normalize,  # noqa: E402
                          preprocess, to_isotropic)
 from .registration import (apply_drift, cluster_drift,  # noqa: E402
                            estimate_drift)
+from .repair import repair_masks  # noqa: E402
 from .segment import get_segmenter, segment, segment_stack  # noqa: E402
+from .segment.training import train_bcm3d, train_on_stack  # noqa: E402
+from .suspects import find_suspects  # noqa: E402
 from .synthetic import (synthetic_cells, synthetic_from_stack,  # noqa: E402
                         synthetic_movie, synthetic_params, synthetic_rods)
 # `bttf.track` is the tracking function, which hides the `track`
 # subpackage: its helpers are all exported here as `bttf.<name>`
 from .track import (add_generations, ancestors, children,  # noqa: E402
-                    clean_tracks, descendants, filter_tracks,
-                    lineage_from_masks, split_at_divisions, to_networkx,
-                    track, track_lap, validate_lineage)
+                    clean_tracks, cut_track, descendants, filter_tracks,
+                    join_tracks, lineage_from_masks, load_examples,
+                    refresh_lineage, save_examples, set_division,
+                    split_at_divisions, to_networkx, track, track_lap,
+                    validate_lineage)
 
 __all__ = [
     "__version__", "Pipeline", "run", "load_config",
@@ -89,6 +99,7 @@ __all__ = [
     "to_isotropic", "normalize", "norm_limits", "apply_norm", "preprocess",
     "estimate_drift", "cluster_drift", "apply_drift",
     "segment", "segment_stack", "get_segmenter",
+    "train_on_stack", "train_bcm3d",
     "filter_by_size", "drop_small_labels", "merge_fragments", "merge_small",
     "split_by_cores",
     "fill_holes",
@@ -96,11 +107,15 @@ __all__ = [
     "track", "track_lap", "clean_tracks", "lineage_from_masks",
     "validate_lineage", "split_at_divisions", "add_generations",
     "children", "ancestors", "descendants", "to_networkx", "filter_tracks",
+    "join_tracks", "set_division", "cut_track", "refresh_lineage",
+    "save_examples", "load_examples",
     "measure", "measure_stack", "track_table", "classify_shape",
     "growth_rates", "instantaneous_growth", "cell_cycles",
     "population_growth",
     "add_motion", "msd", "fit_msd", "track_motility",
+    "repair_masks", "find_suspects",
     "cell_poles", "track_poles",
+    "add_architecture", "biofilm_map", "biofilm_shape", "plot_map",
     "cluster_labels", "cluster_membership", "cluster_footprint",
     "add_cluster_and_motion",
     "summary_per_frame", "frame_table", "escape_tracks",

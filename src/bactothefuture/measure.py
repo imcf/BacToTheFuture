@@ -298,6 +298,8 @@ def measure_stack(masks, voxel_um=1.0, intensity=None,
                 what="measure")
     for t, p in enumerate(rows):
         p.insert(0, "t", t if frames is None else frames[t])
+    # empty tables have no types and would change those of the others
+    rows = [p for p in rows if len(p)] or rows[:1]
     return pd.concat(rows, ignore_index=True)
 
 
