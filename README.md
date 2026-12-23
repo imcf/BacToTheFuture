@@ -176,6 +176,7 @@ bactothefuture/
 ├── cluster.py       colony membership, exits, sparse escape tracking
 ├── flow.py          speeds from optical flow (no tracking needed)
 ├── evaluate.py      segmentation / division / CTC scores
+├── datasets.py      real annotated biofilms, trained StarDist networks
 ├── pipeline.py      YAML-driven pipeline with step caching
 ├── cli.py           the `bttf` command
 └── viz/             napari, Jupyter and matplotlib helpers

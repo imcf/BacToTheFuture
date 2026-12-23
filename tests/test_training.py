@@ -149,6 +149,60 @@ def test_optics_measured_on_a_stack_and_reproduced():
         estimate_optics(img, np.zeros_like(lab), 0.1)
 
 
+@pytest.fixture(scope="module")
+def crowd():
+    """A crowded volume of cells lying in all directions."""
+    return bttf.synthetic_movie(n_t=1, shape=(48, 100, 100), n=60,
+                                radius=4.5, length=14, spacing=11, push=True,
+                                flat=1.0, phase="random", seed=2)[1][0]
+
+
+@pytest.mark.parametrize("blur", [(0.2, 0.1, 0.1), (0.4, 0.17, 0.17)])
+def test_blur_measured_with_rough_masks(crowd, blur):
+    """The blur is found without a bead, also with bad masks."""
+    from bactothefuture.segment.training import estimate_blur, simulate_optics
+
+    img = simulate_optics(crowd, 0.1, blur, read_noise=40, seed=1)
+    before = img.copy()
+    rough = bttf.segment_stack(img[None], "watershed", voxel_um=0.1,
+                               seed_h_um=0.05)
+    for masks in (rough, crowd[None]):
+        z, y, x = estimate_blur(img[None], masks, 0.1)
+        assert 0.75 < z / blur[0] < 1.2, z
+        assert 0.7 < y / blur[1] < 1.35 and x == y, y
+    assert np.array_equal(img, before)
+
+
+def test_blur_with_thick_z_steps_and_errors(crowd):
+    """Thick z steps are handled; no cell or only noise: clear errors."""
+    from bactothefuture.segment.training import estimate_blur, simulate_optics
+
+    img = simulate_optics(crowd, 0.1, (0.3, 0.12, 0.12), read_noise=40)
+    z = estimate_blur(img[::3], crowd[::3], (0.3, 0.1, 0.1))[0]
+    assert 0.22 < z < 0.38
+    with pytest.raises(ValueError, match="no cells"):
+        estimate_blur(img, np.zeros_like(crowd), 0.1)
+    with pytest.raises(ValueError, match="same shape"):
+        estimate_blur(img, crowd[1:], 0.1)
+    noise = np.random.default_rng(0).normal(100, 5, crowd.shape)
+    with pytest.raises(ValueError, match="noise|voxels"):
+        estimate_blur(noise, crowd, 0.1)
+
+
+def test_cell_size_ignores_crumbs(crowd):
+    """Crumbs around the cells of rough masks do not change their size."""
+    from bactothefuture.segment.training import _cell_settings
+
+    vox = np.full(3, 0.1)
+    dirty = crowd.astype(np.int32)
+    free = np.argwhere(crowd == 0)
+    pick = np.random.default_rng(0).choice(len(free), 400, replace=False)
+    dirty[tuple(free[pick].T)] = np.arange(1000, 1400)
+    clean, got = (_cell_settings(m[None], vox) for m in (crowd, dirty))
+    assert got["kind"] == clean["kind"] == "rod"
+    assert abs(got["radius"] / clean["radius"] - 1) < 0.1
+
+
 # -- training -----------------------------------------------------------------
 def test_training_saves_a_usable_network(torch, pairs, tmp_path):
     """A few steps lower the error; the saved file is what was trained."""
@@ -236,3 +290,60 @@ def test_train_on_stack(torch, tmp_path):
         train_on_stack(imgs, rough, voxel, tmp_path, start=tmp_path / "no")
     with pytest.raises(ValueError):
         train_on_stack(imgs, rough[:1], voxel, tmp_path)
+
+
+def test_unknown_voxels_teach_nothing(torch, pairs, tmp_path, monkeypatch):
+    """What the network should predict in uncorrected parts is ignored."""
+    from bactothefuture.segment import training
+
+    targets, out = training.bcm3d_targets, []
+    partly = []
+    for img, lab in pairs:
+        lab = lab.astype(np.int32)
+        lab[:, :, 24:] = -1
+        partly.append((img, lab))
+    kw = dict(steps=4, patch=(16, 24, 24), batch=2, width=4, val_every=2,
+              device="cpu")
+    for wrong in (0, 5):
+        def changed(lab, wrong=wrong):
+            """Return the targets, wrong in the part labelled -1."""
+            maps = targets(lab)
+            maps[..., 24:] += wrong
+            return maps
+
+        monkeypatch.setattr(training, "bcm3d_targets", changed)
+        r = training.train_bcm3d(partly, tmp_path, f"w{wrong}", **kw)
+        out.append(r["history"].val_loss.to_numpy())
+    assert np.allclose(*out)
+    with pytest.raises(ValueError, match="annotated"):
+        training.train_bcm3d([(i, np.full(i.shape, -1)) for i, _ in pairs],
+                             tmp_path, **kw)
+
+
+def test_train_on_masks(torch, pairs, tmp_path):
+    """Fine-tuning on partly corrected crops with thick z steps."""
+    from bactothefuture.segment.training import train_on_masks
+
+    voxel = (0.2, 0.1, 0.1)
+    imgs = [pairs[0][0][::2], pairs[1][0][::2, :40]]
+    masks = [pairs[0][1][::2].astype(np.int32),
+             pairs[1][1][::2, :40].astype(np.int32)]
+    masks[0][:, 30:, :10] = -1
+    before = [m.copy() for m in masks]
+    kw = dict(steps=2, patch=(16, 24, 24), batch=1, device="cpu")
+    r = train_on_masks(imgs, masks, voxel, tmp_path, "one", width=4, **kw)
+    assert r["work_um"] == 0.1 and r["f1_before"] is None
+    assert 0 <= r["f1_after"] <= 1
+    # the voxel size of the first network is remembered
+    r = train_on_masks(imgs, masks, voxel, tmp_path, "two", width=4,
+                       work_um=0.125, **kw)
+    r = train_on_masks(imgs, masks, voxel, tmp_path, "three",
+                       start=tmp_path / "two", **kw)
+    assert r["work_um"] == 0.125 and r["f1_before"] is not None
+    assert all(np.array_equal(a, b) for a, b in zip(before, masks))
+    none = [np.full_like(m, -1) for m in masks]
+    for bad in ((imgs[:1], masks), (imgs, none), (imgs, masks[::-1])):
+        with pytest.raises(ValueError):
+            train_on_masks(*bad, voxel, tmp_path, "bad", **kw)
+    with pytest.raises(ValueError, match="test"):
+        train_on_masks(imgs, masks, voxel, tmp_path, "bad", test=1.5, **kw)
