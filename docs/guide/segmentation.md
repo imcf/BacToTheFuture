@@ -124,9 +124,10 @@ napari.run()                            # close the window when done
 better = corrected_labels(viewer)
 ```
 
-In 3D, tick "Apply to Volume" first. Fully automatic segmentation in 3D
-(`segment_microsam`) has not been tested and needs a lot of memory: at least
-9.4 GB for 16 planes of 128 x 128 pixels.
+In 3D, tick "Apply to Volume" first. Do not use it for automatic
+segmentation in 3D: on two crops it found fewer than half of the cells (F1
+0.15 and 0.20, below the watershed), and it needed 11 GB for 16 planes of 128
+x 128 pixels.
 
 ## Cleaning the masks
 

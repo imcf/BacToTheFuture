@@ -90,9 +90,10 @@ def segment_microsam(model, img: np.ndarray, voxel_um=None,
 
     Notes
     -----
-    In 3D the network needs a lot of memory: at least 9.4 GB on the CPU
-    for 16 planes of 128 x 128 pixels, as every plane is enlarged to 1024
-    x 1024 pixels.
+    Not recommended in 3D: on two crops of dense biofilms it found fewer
+    than half of the cells, and it needs a lot of memory (11 GB for 16
+    planes of 128 x 128 pixels, as every plane is enlarged to 1024 x 1024
+    pixels).
 
     References
     ----------
