@@ -50,6 +50,31 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 Parameters of each method are listed in the
 [API reference](../api/segment.md).
 
+### Train BCM3D on your own biofilm (experimental)
+
+For dense 3D fluorescence stacks, without any annotation. Rough masks of a
+few frames give the size and crowding of your cells; simulated biofilms that
+look like your images then train the network.
+
+```python
+r = bttf.train_on_stack(imgs, rough_masks, voxel, "models", "mine",
+                        start="models/bcm3d_ecoli")
+cubic = [bttf.to_isotropic(f, voxel, r["work_um"]) for f in imgs]
+masks = bttf.segment_stack(cubic, "bcm3d", model_dir="models",
+                           name="mine", voxel_um=r["work_um"])
+```
+
+- Use raw images and a GPU, and start from a published network
+  (`bttf download-bcm3d`).
+- Open `models/mine/simulated.tif` beside your stack. If they do not look
+  alike, set `psf_sigma_um` (blur; or `psf`, the image of a bead), `cell_um`
+  or `optics` and train again.
+- The gain is not proven yet. On one simulated biofilm, a small network trained
+  from scratch on the CPU found slightly more cells than the best watershed
+  (F1 0.41 against 0.37). Fine-tuning a published network on a GPU, and real
+  images, have not been tested: compare with your present masks on a few
+  frames checked by eye.
+
 ## Cleaning the masks
 
 | Function | Does |

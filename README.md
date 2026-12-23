@@ -152,6 +152,7 @@ bactothefuture/
 ├── segment/         one interface (get_segmenter / segment_stack)
 │   ├── classical.py threshold, distance watershed, LoG spots
 │   ├── omnipose.py, cellpose.py, stardist.py, bcm3d.py
+│   └── training.py  train BCM3D on simulated copies of a stack
 ├── repair.py        fix masks with the frames before and after
 ├── labels.py        size filters, fragment merging, borders, holes
 ├── delta.py         DeLTA segmentation + tracking (2D phase contrast)

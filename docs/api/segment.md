@@ -11,3 +11,5 @@
 ::: bactothefuture.segment.stardist
 
 ::: bactothefuture.segment.bcm3d
+
+::: bactothefuture.segment.training

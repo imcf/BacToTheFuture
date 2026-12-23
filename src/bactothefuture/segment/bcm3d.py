@@ -17,6 +17,7 @@ Contents:
 - `bcm3d_postprocess`: thresholding and seeded watershed to labels.
 - `bcm3d_maps`: foreground and contour maps for Ultrack.
 - `segment_bcm3d`: prediction and post-processing in one call.
+- `bcm3d_net`: an untrained network, for `bactothefuture.segment.training`.
 - `area_and_hull`: fast volume and convex-hull volume per label.
 """
 
@@ -86,23 +87,33 @@ def download_bcm3d(model_dir="models", names=None) -> Path:
     return root
 
 
-def _bcm3d_torch(weights: str):
-    """Build the PyTorch copy of the BCM3D CARE net (residual 3D U-Net).
+def bcm3d_net(width: int = 32):
+    """Build the BCM3D CARE network (residual 3D U-Net), untrained.
 
-    TensorFlow has no GPU support on native Windows; torch does. Weights
-    are read from the Keras `.h5` file, so outputs match CSBDeep.
+    It has no batch normalisation: a prediction never depends on the
+    other images of a batch.
 
     Parameters
     ----------
-    weights : str
-        Path to `weights_best.h5`.
+    width : int, optional
+        Channels of the first level; the published models have 32. Fewer
+        make a smaller and faster network (default 32).
 
     Returns
     -------
     torch.nn.Module
-        The network in eval mode, on the CPU.
+        PyTorch network with random weights, on the CPU.
+
+    See Also
+    --------
+    load_bcm3d : A trained network.
+    bactothefuture.segment.training.train_bcm3d : Train it.
+
+    Examples
+    --------
+    >>> from bactothefuture.segment.bcm3d import bcm3d_net
+    >>> net = bcm3d_net(width=8)  # doctest: +SKIP
     """
-    h5py = require("h5py")
     torch = require("torch")
     from torch import nn
     from torch.nn import functional as F
@@ -113,9 +124,14 @@ def _bcm3d_torch(weights: str):
         def __init__(self):
             """Create the convolution layers."""
             super().__init__()
-            self.c = nn.ModuleDict({n: nn.Conv3d(i, o, 3, padding=1)
-                                    for n, i, o in _BCM3D_CONVS})
-            self.last = nn.Conv3d(32, 2, 1)
+            self.c = nn.ModuleDict({  # the image itself has 2 channels
+                n: nn.Conv3d(i if i == 2 else i * width // 32,
+                             o * width // 32, 3, padding=1)
+                for n, i, o in _BCM3D_CONVS})
+            self.last = nn.Conv3d(width, 2, 1)
+            for conv in (*self.c.values(), self.last):
+                nn.init.kaiming_normal_(conv.weight, nonlinearity="relu")
+                nn.init.zeros_(conv.bias)
 
         def forward(self, x):
             """Predict the (distance, boundary) maps.
@@ -159,8 +175,31 @@ def _bcm3d_torch(weights: str):
             h = two(h, "up_level_0_no_0", "up_level_0_no_2")
             return self.last(h) + x  # residual, linear output
 
-    net = Net()
+    return Net()
+
+
+def _bcm3d_torch(weights: str):
+    """Load a Keras `.h5` file into the PyTorch copy of the BCM3D net.
+
+    TensorFlow has no GPU support on native Windows; torch does. Weights
+    are read from the Keras `.h5` file, so outputs match CSBDeep.
+
+    Parameters
+    ----------
+    weights : str
+        Path to `weights_best.h5`.
+
+    Returns
+    -------
+    torch.nn.Module
+        The network in eval mode, on the CPU.
+    """
+    h5py = require("h5py")
+    torch = require("torch")
+
     with h5py.File(weights, "r") as f:
+        first = _BCM3D_CONVS[0][0]
+        net = bcm3d_net(f[first][first]["bias:0"].shape[0])
         layers = [(n, net.c[n]) for n, *_ in _BCM3D_CONVS]
         for name, conv in layers + [("conv3d_1", net.last)]:
             g = f[name][name]
@@ -218,6 +257,24 @@ def load_bcm3d(model_dir="models", name: str = "bcm3d_ecoli",
     return _bcm3d_torch(str(weights)).to(device)
 
 
+def _net_input(vol: np.ndarray):
+    """Normalise a volume for the network (2-99.8 percentiles to 0-1).
+
+    Parameters
+    ----------
+    vol : np.ndarray
+        ZYX volume.
+
+    Returns
+    -------
+    tuple
+        `(x, mi, ma)`: the float32 volume and the two percentiles.
+    """
+    mi, ma = np.percentile(vol, [2, 99.8])
+    x = (np.asarray(vol, np.float32) - mi) / (ma - mi + 1e-20)
+    return x.astype(np.float32), mi, ma
+
+
 def bcm3d_predict(model, vol: np.ndarray, n_tiles=(1, 1, 2, 2),
                   tile: int = 128, margin: int = 32) -> np.ndarray:
     """Run the CNN and return the distance and boundary maps.
@@ -266,9 +323,7 @@ def bcm3d_predict(model, vol: np.ndarray, n_tiles=(1, 1, 2, 2),
 
     import torch
 
-    mi, ma = np.percentile(vol, [2, 99.8])
-    x = ((np.asarray(vol, np.float32) - mi) / (ma - mi + 1e-20)).astype(
-        np.float32)
+    x, mi, ma = _net_input(vol)
     shape = x.shape
     # pad every axis to a multiple of 4, split like CSBDeep's resizer
     pads = [((4 - s % 4) % 4 // 2, (4 - s % 4) % 4 - (4 - s % 4) % 4 // 2)
