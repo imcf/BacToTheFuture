@@ -118,7 +118,8 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
 
         if imgs is None:
             raise ValueError("Trackastra needs the images (imgs=...)")
-        return track_trackastra(imgs, masks, **params)
+        return track_trackastra(imgs, masks, **{"voxel_um": voxel_um,
+                                                **params})
     if method == "ultrack":
         from .ultrack import labels_to_maps, track_ultrack
 

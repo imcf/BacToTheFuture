@@ -162,6 +162,7 @@ bactothefuture/
 ├── track/           one interface (track)
 │   ├── lap.py       Hungarian linking, divisions, gap closing
 │   ├── joint.py, btrack.py, trackastra.py, ultrack.py
+│   ├── finetune.py  train Trackastra on simulated copies of a movie
 │   ├── colony.py    drift and motion shared by neighbours
 │   ├── edit.py      corrections by hand, examples to learn from
 │   └── lineage.py   family trees, track cleaning, filtering

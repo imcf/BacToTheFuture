@@ -60,7 +60,9 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
   fast and straight. In simulated gliders 0.68 to 0.88 of the links were
   right, against 0.55 to 0.80 with `lap`. In biofilms it is much worse
   than the others, and it misses most divisions.
-- **trackastra**: `min_voxels` removes debris first (the attention cost
+- **trackastra**: uses its `general_2d` model for 2D movies and `ctc` for
+  3D, or [your own](#train-trackastra-on-your-own-movie); bacteria only a
+  few voxels wide are enlarged for the network. `min_voxels` removes debris first (the attention cost
   grows with the square of the number of objects); `max_distance` (voxels)
   bounds the links. A GPU failure, for example the Windows display
   watchdog, falls back to the CPU.
@@ -70,6 +72,21 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
   unique across mother-machine channels.
 - **tabulatrack**: see [TabulaTrack](#tabulatrack-with-an-automatic-synthetic-context)
   below.
+
+## Train Trackastra on your own movie
+
+`finetune_on_stack` simulates movies that look like yours and trains
+Trackastra further on them; corrected tracks (`save_examples`) can be added.
+
+```python
+r = bttf.finetune_on_stack(imgs, masks, voxel, "models", "mine")
+lineage, tracked = bttf.track(masks, imgs, "trackastra", voxel_um=voxel,
+                              mode="ilp", model_name=r["model"])
+```
+
+On five simulated biofilms, 0.89 to 0.99 of the links were right after the
+training, 0.72 to 0.92 before. It took 10 to 14 minutes on one CPU core. For
+these biofilms, `joint` was still better, without any training.
 
 ## TabulaTrack with an automatic synthetic context
 
