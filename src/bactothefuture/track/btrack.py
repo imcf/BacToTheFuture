@@ -113,7 +113,7 @@ def track_btrack(masks: np.ndarray, voxel_um=1.0, max_step_um: float = 3.0,
             tracks = [(tracker[k].ID, tracker[k].parent,
                        [r for r in refs if r >= 0])
                       for k, refs in enumerate(tracker.refs)]
-    lin, tracked = _output(masks, cells, tracks)
+    lin, tracked = _output(masks, cells, tracks, max_gap)
     log.info("btrack: %d tracks, %d divisions", len(lin),
              lin.parent[lin.parent > 0].nunique())
     return lin, tracked
@@ -192,7 +192,8 @@ def _config(btrack, size, n_max, divisions, max_gap):
     one, none = np.eye(3), np.zeros((3, 3))
     motion = models.MotionModel(
         name="cell_motion", measurements=3, states=6, dt=1.0, accuracy=7.5,
-        prob_not_assign=1e-15, max_lost=max_gap,
+        prob_not_assign=1e-15,
+        max_lost=max(1, max_gap),  # with 0 btrack tracks nothing
         A=np.block([[one, one], [none, one]]),  # position += speed
         H=np.hstack([one, none]),
         P=np.diag([15.0] * 3 + [600.0] * 3),
@@ -220,7 +221,8 @@ def _config(btrack, size, n_max, divisions, max_gap):
                        btrack.constants.BayesianUpdates.APPROXIMATE))
 
 
-def _output(masks: np.ndarray, cells: list, tracks: list) -> tuple:
+def _output(masks: np.ndarray, cells: list, tracks: list,
+            max_gap: int) -> tuple:
     """Turn the tracks of btrack into a lineage and masks.
 
     Parameters
@@ -231,6 +233,9 @@ def _output(masks: np.ndarray, cells: list, tracks: list) -> tuple:
         `(frame, label)` of every object.
     tracks : list of tuple
         `(id, id of the mother, objects)` of every track.
+    max_gap : int
+        Missing frames that may be bridged. btrack sometimes bridges more:
+        such tracks are cut there.
 
     Returns
     -------
@@ -240,21 +245,23 @@ def _output(masks: np.ndarray, cells: list, tracks: list) -> tuple:
         T(Z)YX int32 masks labelled by track id. Cells that btrack took
         for segmentation errors are kept, as tracks of one frame.
     """
-    new = {}  # btrack id -> track id
+    first, last = {}, {}  # btrack id -> track id, of its first, last part
+    n = 0
     luts = [np.zeros(int(m.max(initial=0)) + 1, np.int32) for m in masks]
     for k, _, refs in tracks:
-        if refs:
-            new[k] = len(new) + 1
-            for r in refs:
-                t, lab = cells[r]
-                luts[t][lab] = new[k]
-    n = len(new)
+        before = None
+        for t, lab in sorted(cells[r] for r in refs):
+            if before is None or t - before > max_gap + 1:
+                n += 1
+                first.setdefault(k, n)
+            luts[t][lab] = last[k] = n
+            before = t
     for t, lab in cells:
         if not luts[t][lab]:
             n += 1
             luts[t][lab] = n
-    parents = {new[k]: new[m] for k, m, _ in tracks
-               if k in new and m in new and m != k}
+    parents = {first[k]: last[m] for k, m, _ in tracks
+               if k in first and m in last and m != k}
     tracked = np.zeros(masks.shape, np.int32)
     for t, m in enumerate(masks):
         tracked[t] = luts[t][m]

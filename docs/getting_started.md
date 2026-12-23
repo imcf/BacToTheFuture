@@ -28,7 +28,7 @@ need:
 | `eval` | Cell Tracking Challenge metrics (traccuracy) |
 | `napari` | napari viewer and track browser |
 | `notebook` | Jupyter orthogonal slice viewer |
-| `all` | everything above |
+| `all` | everything above, except `cellpose`, `stardist`, `bcm3d-tf`, `btrack`, `nnunet`, `microsam` and `delta` |
 
 ```bash
 pip install "bactothefuture[io,omnipose,trackastra,napari]"

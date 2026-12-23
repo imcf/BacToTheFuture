@@ -101,3 +101,31 @@ def test_wrong_names():
         datasets.annotated_biofilm(9)
     with pytest.raises(ValueError, match="stardist-opp-8"):
         datasets.download_stardist_opp(name="other")
+
+
+def test_dropped_connection_is_retried(monkeypatch):
+    """A transfer cut in the middle does not stop the download."""
+    import http.client
+
+    calls = []
+
+    class Reply:
+        headers = {"Content-Range": "bytes 0-0/1"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def read(self):
+            calls.append(1)
+            if len(calls) == 1:
+                raise http.client.IncompleteRead(b"")
+            return b"x"
+
+    monkeypatch.setattr(datasets.urllib.request, "urlopen",
+                        lambda *a, **k: Reply())
+    monkeypatch.setattr(datasets.time, "sleep", lambda s: None)
+    datasets._RemoteFile("http://localhost/none")
+    assert len(calls) == 2

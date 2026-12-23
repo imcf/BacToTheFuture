@@ -69,3 +69,23 @@ def test_run_on_tiff_2d(tmp_path):
     p = b.run(cfg)
     assert p.imgs.ndim == 3 and p.tracked.shape == imgs.shape
     assert "area_um2" in p.cells and len(p.lineage) >= 4
+
+
+def test_new_model_under_the_same_name_changes_the_cache(tmp_path):
+    """The cache key follows the model files, not only their name."""
+    from bactothefuture.pipeline import _model_files
+
+    model = tmp_path / "models" / "mine"
+    model.mkdir(parents=True)
+    (tmp_path / "models" / "other.h5").write_text("other")
+    weights = model / "weights_best.h5"
+    weights.write_text("old")
+    segment = {"params": {"model_dir": str(model.parent), "name": "mine"}}
+    track = {"params": {"model_name": str(model)}}
+    old = _model_files(segment), _model_files(track)
+    assert old[0] == _model_files(segment) and len(
+        old[0]["model_files"]) == 1
+    weights.write_text("newer")
+    assert _model_files(segment) != old[0] and _model_files(track) != old[1]
+    assert _model_files({"params": {"model_name": "ctc"}}) == {}
+    assert _model_files({}) == {}

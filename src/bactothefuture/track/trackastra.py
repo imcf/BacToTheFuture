@@ -97,6 +97,7 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
     >>> lineage, tracked = track_trackastra(
     ...     imgs, masks, device="cpu")  # doctest: +SKIP
     """
+    imgs, masks = np.asarray(imgs), np.asarray(masks)
     torch = require("torch")
     model_mod = require("trackastra.model")
     from trackastra.tracking import graph_to_ctc
@@ -118,7 +119,8 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
 
     if model_name is None:
         model_name = "general_2d" if np.ndim(masks) == 3 else "ctc"
-    folder = "/" in str(model_name) or "\\" in str(model_name)
+    folder = ("/" in str(model_name) or "\\" in str(model_name)
+              or Path(model_name).is_dir())
     zoom = None
     if rescale and not folder and np.any(masks):
         zoom = _model_zoom(_cell_sizes(masks), voxel_um, masks.ndim - 1)

@@ -151,6 +151,8 @@ def _augment(window, rng, max_cells: int) -> tuple:
     if n > max_cells:  # a square around one cell
         far = np.abs(xyz - xyz[rng.integers(n)])[:, -2:].max(1)
         keep &= far <= np.partition(far, max_cells)[max_cells]
+    if not keep.any():
+        keep[:] = True
     a = rng.uniform(0, 2 * np.pi)
     m = np.eye(nd)
     m[-2:, -2:] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]

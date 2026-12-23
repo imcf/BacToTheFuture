@@ -12,6 +12,7 @@ only the parts you ask for.
 
 from __future__ import annotations
 
+import http.client
 import io
 import time
 import urllib.request
@@ -59,7 +60,7 @@ class _RemoteFile(io.RawIOBase):
                 if len(data) == last - first + 1:
                     return data, int(size)
                 raise OSError("transfer cut off")
-            except OSError as e:  # network errors, busy server
+            except (OSError, http.client.HTTPException) as e:
                 if i == tries - 1:
                     raise
                 log.info("download: %s, trying again", e)

@@ -2,7 +2,8 @@
 
 nnU-Net (Isensee et al. 2021) reads the size, voxels and brightness of
 your annotated images and chooses the network, its settings and its
-training from them. It works in 2D and 3D and with thick z steps. There
+training from them. It works in 2D and 3D; volumes with thick z steps are
+resampled to cubic voxels, as thin cells would have no core left. There
 is no ready-made model for bacteria: you need images with true cells,
 your own or simulated ones (see `bactothefuture.segment.training`), and
 a GPU for the training. Install it in an environment of its own
@@ -35,6 +36,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from .._utils import as_spacing, log, require
+from ..preprocess import to_isotropic
 
 NNUNET_LABELS = {"background": 0, "core": 1, "border": 2}
 _TRAINER, _PLANS = "nnUNetTrainer", "nnUNetPlans"
@@ -48,6 +50,9 @@ def nnunet_target(labels: np.ndarray) -> np.ndarray:
     cell keeps exactly one core: cells too thin for one get a single
     voxel, and of the pieces left in a cell with a narrow waist the
     largest is kept.
+
+    Give cubic voxels, as `save_nnunet_dataset` does: with thick z steps
+    the border of thin cells leaves no core, and neighbours merge.
 
     Parameters
     ----------
@@ -164,11 +169,15 @@ def nnunet_instances(classes: np.ndarray, voxel_um=1.0,
     has_core[clumps[classes == 1]] = True
     alone = cells & ~has_core[clumps]
     out[alone] = clumps[alone] + n
-    size = np.bincount(out.ravel())
-    keep = size >= max(min_size, 1)
+    return _keep_large(out, min_size)
+
+
+def _keep_large(labels: np.ndarray, min_size: int) -> np.ndarray:
+    """Remove the cells below `min_size` voxels, number the others 1 to n."""
+    keep = np.bincount(labels.ravel()) >= max(min_size, 1)
     keep[0] = False
     lut = np.where(keep, np.cumsum(keep), 0).astype(np.int32)
-    return lut[out]
+    return lut[labels]
 
 
 def save_nnunet_dataset(pairs, folder, dataset_id: int = 1,
@@ -207,7 +216,9 @@ def save_nnunet_dataset(pairs, folder, dataset_id: int = 1,
 
     Notes
     -----
-    Does not need nnU-Net itself. A 2D image is stored as a single plane.
+    Does not need nnU-Net itself. A 2D image is stored as a single plane,
+    a volume with cubic voxels as fine as its finest axis: a border one
+    voxel thick would leave no core in cells of only a few planes.
 
     Examples
     --------
@@ -233,7 +244,12 @@ def save_nnunet_dataset(pairs, folder, dataset_id: int = 1,
         if img.shape != lab.shape or img.ndim != ndim or ndim not in (2, 3):
             raise ValueError(f"image {img.shape} and labels {lab.shape} "
                              "must have the same shape, all 2D or all 3D")
-    spacing = as_spacing(voxel_um, ndim).tolist()
+    vox = as_spacing(voxel_um, ndim)
+    if ndim == 3:
+        pairs = [(to_isotropic(i, vox), to_isotropic(m, vox, order=0))
+                 for i, m in pairs]
+        vox[:] = vox.min()
+    spacing = vox.tolist()
     if ndim == 2:
         spacing = [999.0, *spacing]  # how nnU-Net marks single planes
     raw = Path(folder) / "nnUNet_raw"
@@ -241,11 +257,11 @@ def save_nnunet_dataset(pairs, folder, dataset_id: int = 1,
     if any(raw.glob(code + "*")):
         raise ValueError(f"{raw} already has a dataset {int(dataset_id)}: "
                          "give another dataset_id, or delete it")
+    targets = [nnunet_target(m) for _, m in pairs]  # may refuse the labels
     out = raw / (code + name)
     for d in ("imagesTr", "labelsTr"):
         (out / d).mkdir(parents=True)
-    for i, (img, lab) in enumerate(pairs):
-        target = nnunet_target(lab)
+    for i, ((img, _), target) in enumerate(zip(pairs, targets)):
         if ndim == 2:
             img, target = img[None], target[None]
         tifffile.imwrite(out / f"imagesTr/cells_{i:04d}_0000.tif",
@@ -472,8 +488,8 @@ def segment_nnunet(model, img: np.ndarray, voxel_um=1.0,
         (Z)YX image, 2D or 3D as the training images.
     voxel_um : float or sequence of float, optional
         Voxel size in um, one value or one per axis. An image with other
-        voxels than the training images is resampled to theirs, and the
-        result back (default 1.0).
+        voxels than the training images, or with thick z steps, is
+        resampled, and the result back (default 1.0).
     min_size : int, optional
         Smallest cell kept, in voxels (default 0, keep all).
 
@@ -509,13 +525,19 @@ def segment_nnunet(model, img: np.ndarray, voxel_um=1.0,
     if img.ndim != ndim:
         raise ValueError(f"this model was trained on {ndim}D images, got "
                          f"an image of shape {img.shape}")
-    spacing = as_spacing(voxel_um, ndim).tolist()
+    shape, vox = img.shape, as_spacing(voxel_um, ndim)
+    if ndim == 3:  # cells need more than a few planes, see nnunet_target
+        img = to_isotropic(img, vox)
+        vox[:] = vox.min()
+    spacing = vox.tolist()
     planes = img[None] if ndim == 3 else img[None, None]
     if ndim == 2:
         spacing = [999.0, *spacing]
     classes = model.predict_single_npy_array(planes, {"spacing": spacing})
-    return nnunet_instances(np.asarray(classes).reshape(img.shape),
-                            voxel_um, min_size)
+    out = nnunet_instances(np.asarray(classes).reshape(img.shape), vox)
+    if out.shape != shape:
+        out = ndi.zoom(out, np.divide(shape, out.shape), order=0)
+    return _keep_large(out, min_size)
 
 
 __all__ = ["NNUNET_LABELS", "nnunet_target", "nnunet_instances",

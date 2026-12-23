@@ -796,7 +796,7 @@ def train_bcm3d(pairs, out_dir, name: str = "bcm3d_trained", start=None,
                 lr: float | None = None, validation: float = 0.2,
                 val_pairs=None, val_every: int | None = None,
                 width: int = 32, device: str | None = None,
-                seed: int = 0) -> dict:
+                seed: int = 0, work_um: float | None = None) -> dict:
     """Train or fine-tune the BCM3D 2.0 network.
 
     The network that does best on volumes kept aside (validation) is
@@ -843,6 +843,9 @@ def train_bcm3d(pairs, out_dir, name: str = "bcm3d_trained", start=None,
         "cuda" or "cpu"; None = GPU if there is one (default None).
     seed : int, optional
         Random seed (default 0).
+    work_um : float or None, optional
+        Voxel side of the pairs in um, written next to the weights for a
+        later `train_on_masks` (default None, not written).
 
     Returns
     -------
@@ -946,6 +949,8 @@ def train_bcm3d(pairs, out_dir, name: str = "bcm3d_trained", start=None,
     val_every = val_every or max(1, steps // 20)
     best, best_step = validate(), 0
     _save_bcm3d(net, path)
+    if work_um is not None:
+        _save_settings(path.parent, work_um)
     rows = [(0, np.nan, best)]
     log.info("training on %d volumes (%d for validation), patches %s, %s; "
              "validation error %.4f", len(train), len(val), patch, device,
@@ -1366,7 +1371,7 @@ def train_on_masks(imgs, masks, voxel_um, out_dir,
         raise ValueError(f"test must be between 0 and 1, not {test}")
     vox = as_spacing(voxel_um, 3)
     first = None if start is None else _weights_file(start)
-    folder = _output_file(out_dir, name, first).parent
+    _output_file(out_dir, name, first)  # fail early
     if work_um is None:
         work_um = float(vox.min()) if first is None else _saved_work_um(
             first)
@@ -1393,8 +1398,7 @@ def train_on_masks(imgs, masks, voxel_um, out_dir,
     if not learn or not any((lab > 0).any() for _, lab in learn):
         raise ValueError("no annotated cell to learn from")
     out = train_bcm3d(learn, out_dir, name, start=first, steps=steps,
-                      val_pairs=held, seed=seed, **train_kw)
-    _save_settings(folder, work_um)
+                      val_pairs=held, seed=seed, work_um=work_um, **train_kw)
     before, after = (
         None if w is None else _f1(
             _segmenter(w, work_um, train_kw.get("device")), held)
@@ -1577,14 +1581,13 @@ def train_on_stack(imgs, masks, voxel_um, out_dir,
              else np.round(psf_sigma_um, 3))
 
     out = train_bcm3d(pairs, out_dir, name, start=first, steps=steps,
-                      val_pairs=test, seed=seed, **train_kw)
+                      val_pairs=test, seed=seed, work_um=work_um, **train_kw)
 
     def score(weights):
         """Return the F1 of the network of one weights file."""
         return _f1(_segmenter(weights, work_um, train_kw.get("device")),
                    test)
 
-    _save_settings(folder, work_um)
     out.update(work_um=work_um,
                f1_before=None if first is None else score(first),
                f1_after=score(out["weights"]),

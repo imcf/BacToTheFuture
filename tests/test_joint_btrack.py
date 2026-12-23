@@ -168,3 +168,19 @@ def test_joint_in_track():
     lineage, _ = b.track(shuffled(labs), method="joint", max_step_um=8.0)
     assert lineage.values.tolist() == lin.values.tolist()
     assert {"joint", "btrack"} <= set(b.track.__globals__["METHODS"])
+
+
+@pytest.mark.parametrize("max_gap", [0, 1, 2])
+@pytest.mark.parametrize("missing", [0, 1, 2, 3])
+def test_btrack_respects_max_gap(max_gap, missing):
+    """A cell is followed over `max_gap` missing frames, not more."""
+    pytest.importorskip("btrack")
+    m = np.zeros((12, 100, 300), np.uint16)
+    for t in range(12):
+        for k in range(3):
+            m[t, 20 + 25 * k:26 + 25 * k, 10 + 20 * t:24 + 20 * t] = k + 1
+    for t in range(4, 4 + missing):
+        m[t][m[t] == 1] = 0
+    lin, tracked = b.track(m, None, "btrack", 0.1, max_gap=max_gap)
+    assert not b.validate_lineage(lin, tracked)
+    assert len(lin) == (3 if missing <= max_gap else 4)

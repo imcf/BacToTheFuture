@@ -70,7 +70,7 @@ def test_save_dataset(tmp_path, ndim):
 
     lab = touching(ndim)
     img = lab.astype(np.uint16) * 10
-    voxel = (0.3, 0.1, 0.1)[-ndim:]
+    voxel = (0.1, 0.1, 0.1)[-ndim:]
     d = nn.save_nnunet_dataset([(img, lab)] * 2, tmp_path, 7, "rods", voxel)
     assert d == tmp_path / "nnUNet_raw" / "Dataset007_rods"
     info = json.loads((d / "dataset.json").read_text())
@@ -80,7 +80,7 @@ def test_save_dataset(tmp_path, ndim):
     assert np.array_equal(x.reshape(img.shape), img)
     assert np.array_equal(y.reshape(lab.shape), nn.nnunet_target(lab))
     spacing = json.loads((d / "imagesTr" / "cells_0001.json").read_text())
-    assert spacing["spacing"] == [0.3 if ndim == 3 else 999, 0.1, 0.1]
+    assert spacing["spacing"] == [0.1 if ndim == 3 else 999, 0.1, 0.1]
     with pytest.raises(ValueError, match="already"):
         nn.save_nnunet_dataset([(img, lab)], tmp_path, 7)
 
@@ -189,3 +189,36 @@ def test_get_segmenter_routes_options(monkeypatch, method):
     seg = get_segmenter(method, voxel_um=0.1, device="cpu", **{where: "x"})
     assert seg(np.zeros((4, 4))) == ("model", {"voxel_um": 0.1})
     assert seen["load"] == {where: "x", "device": "cpu"}
+
+
+def test_thick_z_steps(tmp_path):
+    """A perfect network gives the cells back, in the voxels of the image."""
+    import tifffile
+
+    lab = bttf.synthetic_movie(n_t=1, shape=(40, 96, 96), n=90, kind="rod",
+                               radius=4.0, length=14, seed=3)[1][0]
+    lab = lab[1::3].astype(np.uint16)
+    vox = (0.3, 0.1, 0.1)
+    data = nn.save_nnunet_dataset([(lab, lab)], tmp_path, voxel_um=vox)
+    spacing = json.loads(next(data.glob("labelsTr/*.json")).read_text())
+    assert spacing["spacing"] == pytest.approx([0.1] * 3)
+
+    def predict(planes, properties):
+        assert properties == spacing and planes.shape[0] == 1
+        target = tifffile.imread(next(data.glob("labelsTr/*.tif")))
+        assert planes.shape[1:] == target.shape
+        return target
+
+    model = SimpleNamespace(
+        configuration_manager=SimpleNamespace(patch_size=(8, 8, 8)),
+        predict_single_npy_array=predict)
+    back = nn.segment_nnunet(model, lab, vox)
+    assert back.shape == lab.shape
+    assert bttf.seg_scores(lab, back)["f1"] > 0.95
+
+
+def test_bad_labels_leave_no_dataset(tmp_path):
+    img = np.zeros((8, 8), np.float32)
+    with pytest.raises(ValueError, match="integer"):
+        nn.save_nnunet_dataset([(img, img)], tmp_path)
+    nn.save_nnunet_dataset([(img, img.astype(int))], tmp_path)

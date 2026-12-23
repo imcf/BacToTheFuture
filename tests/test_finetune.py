@@ -169,3 +169,23 @@ def test_model_follows_the_dimensions(monkeypatch):
             bttf.track(np.ones(shape, int), np.ones(shape), "trackastra",
                        voxel_um=0.1, device="cpu")
     assert asked == ["general_2d", "ctc"]
+
+
+def test_model_folder_without_a_slash(monkeypatch, tmp_path):
+    """The name of a folder that exists is a model folder."""
+    pytest.importorskip("trackastra")
+    model = importlib.import_module("trackastra.model")
+    (tmp_path / "mine").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    class Stop(Exception):
+        pass
+
+    def from_folder(path, device=None):
+        raise Stop
+
+    monkeypatch.setattr(model.Trackastra, "from_folder", from_folder)
+    masks = [np.ones((8, 8), int)] * 2  # lists are fine too
+    with pytest.raises(Stop):
+        bttf.track(masks, masks, "trackastra", model_name="mine",
+                   device="cpu")

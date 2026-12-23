@@ -50,7 +50,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
 | `notebook`   | Jupyter orthogonal slice viewer               |
-| `all`        | everything above, except `stardist`, `bcm3d-tf`, `nnunet`, `microsam`, `delta` and `tabulatrack` |
+| `all`        | everything above, except `cellpose`, `stardist`, `bcm3d-tf`, `nnunet`, `microsam`, `delta`, `btrack` and `tabulatrack` |
 
 - A CUDA GPU speeds up the deep-learning backends but is never required.
 
