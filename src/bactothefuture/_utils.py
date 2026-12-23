@@ -41,6 +41,7 @@ _EXTRAS = {
     "cellpose_omni": "omnipose",
     "cellpose": "cellpose",
     "stardist": "stardist",
+    "merge_stardist_masks": "stardist-opp",
     "csbdeep": "bcm3d-tf",
     "torch": "bcm3d",
     "h5py": "bcm3d",
