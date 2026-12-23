@@ -123,10 +123,11 @@ masks = bttf.segment_stack(movie, "nnunet", model_dir=model_dir,
                            voxel_um=voxel)
 ```
 
-Use a GPU. After a very short training on the CPU (31 minutes, crops of two
-real *V. cholerae* biofilms), it reached an F1 of 0.46 on a crop of a third
+Use a GPU. After a very short training on the CPU (14 minutes, crops of two
+real *V. cholerae* biofilms), it reached an F1 of 0.41 on a crop of a third
 one, where the best watershed reached 0.17; a full training has not been
-tested.
+tested. Volumes with thick z steps are resampled to cubic voxels, which takes
+more memory.
 
 ### Correct masks with clicks
 
