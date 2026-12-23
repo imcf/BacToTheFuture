@@ -43,8 +43,9 @@ this commented template next to your data with
 | `load` | read the movie, crop, select frames, preprocess, normalise | `imgs.tif`, `voxel.npy` |
 | `segment` | segment every frame, size filter, clean-up | `masks.tif` |
 | `register` | remove stage drift by whole-image phase correlation (if `register.enabled`) | `shifts.npy` |
+| `repair` | fix masks with the frames before and after (if `repair` is set) | `masks.tif`, `repairs.csv` |
 | `track` | link cells, divisions, gap closing, `clean` | `lineage.csv`, `tracked.tif` |
-| `analyse` | measurements, growth, motility, poles, clusters, exits | — |
+| `analyse` | measurements, growth, motility, poles, clusters, exits, suspects, biofilm | — |
 | `export` | CSV tables, TIFFs, TrackMate XML, CTC folder | — |
 
 With `output.cache: true` (the default) each step's results go to

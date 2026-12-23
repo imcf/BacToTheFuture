@@ -34,16 +34,22 @@ register:
   enabled: false          # remove stage / colony drift before tracking
   downsample: 2
 
+# fix merged, cut and missed cells with the frames before and after:
+# {} = all on, or e.g. {max_frames: 2, split: true, merge: true, fill: true}
+repair: null
+
 track:
   method: lap             # lap | trackastra | ultrack | tabulatrack
-  # tabulatrack params: context (auto | bank | path), n_synthetic,
+  # tabulatrack params: context (auto | bank | path | list), n_synthetic,
   #   segment_synthetic, device, model (see docs: Tracking)
   params:
     max_step_um: 3.0      # largest displacement between two frames
     max_gap: 1            # missing frames that may be bridged
     cost: distance        # lap: distance | overlap | mixed
+    follow: 0             # 2 = follow the neighbours (growing biofilms)
     divisions: true
     division_vol_tol: 0.5 # daughters' volumes sum to the mother's +-50 %
+  corrected: null         # folder saved with "bttf view": use these tracks
 
 clean: null               # e.g. {vol_tol: 0.5, min_ratio: 0.4, max_gap: 2}
 
@@ -53,6 +59,9 @@ analysis:
   motility: true          # path length, straightness, speeds
   poles: true             # old and new pole of every rod, and their age
   skeleton: false         # centre-line length (curved cells, filaments)
+  suspects: true          # suspects.csv: places to check, worst first
+  biofilm: false          # depth, density, order of every cell; thickness
+                          # and roughness per frame; {} = on, with options
 
 output:
   dir: bttf_output

@@ -32,6 +32,10 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
   the two add up to the mother's volume (`division_vol_tol`); an unmatched
   mother with two new neighbours is detected the same way. Track ends are
   then joined to later starts across up to `max_gap` missing frames.
+  In a growing biofilm, cells are pushed outwards together: `follow=2`
+  predicts where each cell goes from its neighbours, and links again. It
+  helped in most of our simulated biofilms (up to 0.05 more links right,
+  at worst 0.006 fewer), not with cells that move on their own.
 - **trackastra**: `min_voxels` removes debris first (the attention cost
   grows with the square of the number of objects); `max_distance` (voxels)
   bounds the links. A GPU failure, for example the Windows display
@@ -78,7 +82,7 @@ them for every stack from the stack itself:
 track:
   method: tabulatrack
   params:
-    context: auto            # auto | bank | path to a context GEFF, or a list
+    context: auto            # auto | bank | folder of examples | GEFF | list
     n_synthetic: 4
     segment_synthetic: true  # pipeline only: segment them like the stack
     device: cuda
@@ -90,14 +94,10 @@ From Python:
 ```python
 lineage, tracked = bttf.track(masks, imgs, method="tabulatrack",
                               voxel_um=0.1, device="cuda")
-# or pool the auto context with proofread tracks of real data
-lineage, tracked = bttf.track(masks, imgs, method="tabulatrack",
-                              voxel_um=0.1,
-                              context=["auto", "my_proofread.geff"])
 ```
 
-Proofread tracks become a context with
-`tabulatrack.io.from_tracks(labels, images, tracks, out)`. `"bank"` is
+It can also learn from tracks that you corrected, see
+[below](#checking-and-correcting-by-hand). `"bank"` is
 the CTC context bank of the paper: generic (mostly eukaryotic cells) and
 blind to the voxel size, a fallback rather than a choice for bacteria.
 
@@ -144,6 +144,56 @@ divisions and closes gaps:
 
 `filter_tracks` removes short tracks and reattaches their daughters to the
 closest kept ancestor.
+
+## Checking and correcting by hand
+
+`find_suspects` lists the places where segmentation or tracking looks wrong,
+worst first: a volume that jumps, a cell that moves against its neighbours,
+appears from nowhere or divides too early, daughters that do not add up to
+their mother. The pipeline writes them to `suspects.csv`.
+
+```bash
+bttf view config.yaml
+```
+
+opens the results in napari with the panel *Check and correct*:
+
+- **next** and **previous** jump to the suspects; **looks right** takes one
+  off the list;
+- in the first wrong frame, enter the id the cell had (*before*) and has now
+  (*now*), then **same cell** repairs the link, also when two cells were
+  swapped. **division** links a mother (*before*) to two daughters (*now* and
+  *daughter 2*); **cut** ends a track. **undo** takes back the last 20
+  corrections;
+- **save tracks** writes the corrected tracks to `corrected/` in the output
+  folder. With `track.corrected: bttf_output/corrected`, the pipeline
+  measures these instead of tracking again. Keep the frames, the crop, the
+  voxel size and the registration as they were;
+- **save examples** writes the frames that you checked, from *checked from
+  frame* to *to frame*, as examples for TabulaTrack. All the cells of these
+  frames must be right.
+
+```yaml
+track:
+  method: tabulatrack
+  params:
+    context: [auto, bttf_output/corrected/examples]
+```
+
+A few corrected frames help a lot: with five true frames of another movie of
+the same kind, the right links of two simulated biofilms went from 0.94 to
+0.98 and from 0.97 to 0.985, and the divisions (F1) from 0.90 to 0.98 and from
+0.91 to 0.96, on perfect masks. Keep the examples in a folder and use them for
+all the movies with the same strain, voxel size and frame interval.
+
+How far to trust the list: on simulated biofilms with 6 % of wrong masks,
+about 80 % of the suspects were at a real error, and 55 to 83 % of the errors
+were on the list. With perfect masks, only about 20 % of the tracking errors
+were: two similar neighbours that are swapped look normal. An empty list does
+not mean that everything is right.
+
+From Python, the corrections are `join_tracks`, `set_division` and
+`cut_track`; `save_examples` can also save only a region (`crop`).
 
 ## Lineages
 

@@ -29,40 +29,14 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy import ndimage as ndi
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 
 from .._utils import UnionFind, as_spacing, log
+from .colony import frame_props as _frame_props
+from .colony import local_motion
 
 _BIG = 1e9
-
-
-def _frame_props(m: np.ndarray, spacing: np.ndarray):
-    """Measure the cells of one frame.
-
-    Parameters
-    ----------
-    m : np.ndarray
-        (Z)YX labels of the frame.
-    spacing : np.ndarray
-        Voxel size per axis, in um.
-
-    Returns
-    -------
-    labs : np.ndarray
-        Label ids.
-    pos : np.ndarray
-        (N, ndim) centroids in um.
-    vol : np.ndarray
-        Volumes in um^3 (um^2 in 2D).
-    """
-    labs = np.unique(m[m > 0])
-    if labs.size == 0:
-        return labs, np.zeros((0, m.ndim)), np.zeros(0)
-    pos = np.array(ndi.center_of_mass(np.ones_like(m), m, labs)) * spacing
-    vol = ndi.sum(np.ones_like(m), m, labs) * float(np.prod(spacing))
-    return labs, pos.reshape(len(labs), m.ndim), np.asarray(vol, float)
 
 
 def _overlap(a: np.ndarray, b: np.ndarray, la, lb):
@@ -155,7 +129,7 @@ def track_lap(masks: np.ndarray, voxel_um=1.0, max_step_um: float = 3.0,
               volume_weight: float = 0.0, divisions: bool = True,
               division_um: float | None = None,
               division_vol_tol: float = 0.5, max_gap: int = 0,
-              gap_step_um: float | None = None):
+              gap_step_um: float | None = None, follow: int = 0):
     """Track per-frame masks by linear assignment.
 
     Cells of consecutive frames are matched one-to-one (Hungarian
@@ -195,6 +169,10 @@ def track_lap(masks: np.ndarray, voxel_um=1.0, max_step_um: float = 3.0,
     gap_step_um : float or None, optional
         Largest displacement per frame when closing gaps, in um (default
         None, which uses `max_step_um`).
+    follow : int, optional
+        Extra linking passes that follow the motion of the neighbours
+        (`local_motion`): for colonies that expand, and for drift. 2 is
+        enough (default 0).
 
     Returns
     -------
@@ -249,10 +227,17 @@ def track_lap(masks: np.ndarray, voxel_um=1.0, max_step_um: float = 3.0,
             continue
         inter = _overlap(np.asarray(masks[t]), np.asarray(masks[t + 1]),
                          la, lb)
-        c, d, inter = _link_cost(pa, pb, va, vb, inter, vox, cost,
-                                 max_step_um, min_overlap, volume_weight)
-        r, k = linear_sum_assignment(c)
-        match = {i: j for i, j in zip(r, k) if c[i, j] < _BIG}
+        shift = np.zeros_like(pa)
+        for _ in range(follow + 1):
+            c, d, inter = _link_cost(pa + shift, pb, va, vb, inter, vox,
+                                     cost, max_step_um, min_overlap,
+                                     volume_weight)
+            r, k = linear_sum_assignment(c)
+            ok = c[r, k] < _BIG
+            r, k = r[ok], k[ok]
+            if follow:
+                shift = local_motion(pa, pa[r], pb[k] - pa[r])
+        match = dict(zip(r, k))
         if divisions:
             n_div += _divisions(t, la, lb, va, vb, d, inter, match, nxt,
                                 mother, division_um, division_vol_tol)

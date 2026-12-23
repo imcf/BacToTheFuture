@@ -86,6 +86,39 @@ for pole, color in (("old", "red"), ("new", "cyan")):
                       face_color=color)
 ```
 
+## Biofilm maps
+
+Where a cell sits in a biofilm matters: near the medium or deep inside,
+crowded or not, lying or standing.
+
+```python
+cells = bttf.track_table(tracked, 0.1)
+cells = bttf.add_architecture(cells, tracked, voxel_um=0.1)
+cells["growth_per_h"] = bttf.instantaneous_growth(cells, dt_s=600)
+by_depth = bttf.biofilm_map(cells, "growth_per_h", dt_s=600, by="depth_um")
+bttf.plot_map(by_depth)                        # depth against time
+shape = bttf.biofilm_shape(tracked, 0.1)       # one row per frame
+```
+
+| Function | Gives |
+| --- | --- |
+| `add_architecture` | per cell: `height_um` above the glass, `depth_um` below the surface, `local_density`, `n_neighbours`, `local_order` (1 = parallel to the neighbours), `verticality` |
+| `biofilm_map` | any column of the table by depth, height or radius, and time |
+| `biofilm_shape` | per frame: biovolume, thickness, roughness, surface, coverage of the glass |
+| `plot_map` | the map as a figure |
+
+In the pipeline, `analysis.biofilm: true` adds these columns to `cells.csv`
+and `per_frame.csv`.
+
+- The glass is taken to be flat and parallel to the image; it is found at the
+  end of z where the biofilm is widest. If this is wrong, give `substrate`
+  ("low" or "high").
+- Depths near the border of the image can be too large: the surface may be
+  just outside. Cells there also miss neighbours.
+- `local_order` is 0.25, not 0, for cells lying in random directions in a
+  plane, and above 0 by chance for few neighbours. Compare it between
+  conditions rather than reading it alone.
+
 ## Motility
 
 | Function | Gives |

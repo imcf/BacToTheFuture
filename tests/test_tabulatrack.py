@@ -84,19 +84,19 @@ def dividing_colony():
 
 def test_mask_shifts_survive_divisions():
     """The drift comes from the covered area, not from the centroids."""
-    from bactothefuture.track.tabulatrack import _mask_shifts
+    from bactothefuture.track.colony import mask_shifts
 
     m = dividing_colony()
-    np.testing.assert_array_equal(_mask_shifts(m), [[6, 7], [0, 0]])
+    np.testing.assert_array_equal(mask_shifts(m), [[6, 7], [0, 0]])
     vol = np.repeat(m[:, None], 5, axis=1)  # 3D: seen from above
-    np.testing.assert_array_equal(_mask_shifts(vol), [[6, 7], [0, 0]])
+    np.testing.assert_array_equal(mask_shifts(vol), [[6, 7], [0, 0]])
     gap = np.stack([m[0], 0 * m[0], m[1]])  # an empty frame
-    np.testing.assert_array_equal(_mask_shifts(gap), np.zeros((3, 2)))
+    np.testing.assert_array_equal(mask_shifts(gap), np.zeros((3, 2)))
 
 
 def test_mask_shifts_ignore_a_lost_clump():
     """One large object that comes and goes does not move the others."""
-    from bactothefuture.track.tabulatrack import _mask_shifts
+    from bactothefuture.track.colony import mask_shifts
 
     a, c = (np.zeros((400, 400), np.int32) for _ in range(2))
     for i, (y, x) in enumerate(np.random.default_rng(0).integers(
@@ -104,7 +104,7 @@ def test_mask_shifts_ignore_a_lost_clump():
         a[y:y + 14, x:x + 7] = c[y:y + 14, x:x + 7] = i + 1
     a[10:30, 300:360] = 11
     c[320:380, 330:350] = 11
-    assert np.abs(_mask_shifts(np.stack([a, c]))).max() <= 1
+    assert np.abs(mask_shifts(np.stack([a, c]))).max() <= 1
 
 
 @pytest.mark.parametrize("use_intensity", [None, True])

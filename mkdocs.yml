@@ -63,12 +63,15 @@ nav:
   - Registration: api/registration.md
   - Segmentation: api/segment.md
   - Label clean-up: api/labels.md
+  - Mask repair: api/repair.md
   - Tracking: api/track.md
   - Lineages: api/lineage.md
+  - Suspects and corrections: api/suspects.md
   - DeLTA: api/delta.md
   - Measurements: api/measure.md
   - Growth: api/growth.md
   - Poles: api/poles.md
+  - Biofilm maps: api/maps.md
   - Motility: api/motion.md
   - Clusters and escape: api/cluster.md
   - Optical flow: api/flow.md

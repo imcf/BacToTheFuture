@@ -21,7 +21,7 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 | `spots` | Laplacian-of-Gaussian seeds, watershed on intensity | core |
 | `omnipose` | Omnipose network (rods, filaments, 2D and 3D) | `omnipose`, GPU advised |
 | `cellpose` | Cellpose / Cellpose-SAM | `cellpose`, GPU advised |
-| `stardist` | StarDist 2D / 3D star-convex polygons | `stardist` |
+| `stardist` | StarDist 2D / 3D star-convex polygons; with `opp=True` for long cells | `stardist`, `stardist-opp` |
 | `bcm3d` | BCM3D 2.0 CNN + two-round seeded watershed | `bcm3d`, GPU |
 | `delta` | DeLTA U-Net, 2D phase contrast | `delta` |
 
@@ -34,6 +34,11 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
   (`radius_um`) seed a watershed on intensity; suited to packed cocci.
 - **omnipose / cellpose / stardist**: pretrained or custom models; 2D
   models run on 3D stacks through the Omnipose / Cellpose 3D modes.
+- **stardist with `opp=True`**: StarDist describes a cell by rays from one
+  point, which cannot reach the ends of a long or curved bacterium. OPP
+  (Jelli et al. 2023, [doi](https://doi.org/10.1111/mmi.15064)) joins the
+  overlapping pieces of each cell instead of keeping one. It needs the
+  `stardist-opp` extra, in its own environment (Python < 3.13, numpy < 2).
 - **bcm3d**: the BCM3D 2.0 network and its two-round seeded watershed, for
   dense 3D biofilms at 100 nm voxels. A PyTorch port reads the original
   Keras weights, so it runs on the GPU on Windows too
@@ -74,3 +79,28 @@ where the signal blurs) and fuse neighbours. Two complementary fixes:
 - `split_by_cores(masks, cores, img)` runs after a second, stricter
   segmentation (`cores`, e.g. Omnipose with a higher `mask_threshold`):
   every object holding several cores is cut between them.
+
+### Repair with the frames before and after
+
+A cell does not vanish for one frame, and two cells do not become one and
+then two again. `repair_masks` compares every frame with the ones before and
+after it and corrects what cannot be right, for any segmentation method:
+
+```python
+masks, changes = bttf.repair_masks(masks, imgs, voxel_um=0.1)
+changes.action.value_counts()        # split, merge, fill
+```
+
+In the pipeline, set `repair: {}`; the changes are listed in `repairs.csv`.
+
+On simulated *E. coli* biofilms with 2 % merged cells, 3 % cut cells and 1 %
+missed cells, tracked with LAP, 0.71 and 0.68 of the links were right before
+the repair and 0.84 and 0.81 after it (doubling every 45 min, imaged every
+10 min). With a doubling time of 25 min it was 0.54 and 0.58 before, 0.61
+and 0.64 after. On perfect masks it made 0 to 2 wrong changes per movie.
+
+It cannot see errors that stay for more than `max_frames` frames, nor those
+in the first and last frames, and cells must overlap with themselves from one
+frame to the next. Do not use it on cells that swim, or that move by more than
+their width on their own: correct cells may then be cut or joined. Missed
+cells are added only with `imgs`, where the image is bright.

@@ -38,6 +38,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `omnipose`   | Omnipose segmentation                         |
 | `cellpose`   | Cellpose / Cellpose-SAM segmentation          |
 | `stardist`   | StarDist 2D / 3D segmentation                 |
+| `stardist-opp`| StarDist for long cells (Py < 3.13, numpy < 2)|
 | `bcm3d`      | BCM3D 2.0 network (PyTorch port, GPU)         |
 | `bcm3d-tf`   | BCM3D 2.0 original CSBDeep / TensorFlow model |
 | `trackastra` | Trackastra transformer tracking               |
@@ -47,7 +48,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
 | `notebook`   | Jupyter orthogonal slice viewer               |
-| `all`        | everything above                              |
+| `all`        | everything above, except `stardist`, `stardist-opp`, `bcm3d-tf`, `delta` and `tabulatrack` |
 
 - A CUDA GPU speeds up the deep-learning backends but is never required.
 
@@ -84,13 +85,16 @@ testing (`bttf demo`).
 |                   | age of the poles, daughter type (old / new pole) |
 | `lineage.csv`     | track id, first / last frame, mother             |
 | `per_frame.csv`   | cells inside / outside the colony, exits, speeds |
+| `suspects.csv`    | places to check by eye, worst first              |
+| `repairs.csv`     | what `repair` changed in the masks (if set)      |
 | `masks.tif`       | per-frame segmentation (ImageJ hyperstack)       |
 | `tracked.tif`     | masks relabelled by track id                     |
 | `tracks.xml`      | TrackMate file (Fiji > Plugins > TrackMate)      |
 | `ctc/`            | Cell Tracking Challenge result folder            |
 
-Visualise with napari (`bactothefuture.viz.napari.show`), which docks a
-track browser to follow one cell and its family, or with the matplotlib
+Visualise with napari (`bttf view config.yaml`), with a track browser to
+follow one cell and its family and a panel to check and correct the
+suspects, or with the matplotlib
 helpers in `bactothefuture.viz.plots` (lineage trees, growth curves,
 colony summaries).
 
@@ -148,16 +152,21 @@ bactothefuture/
 ├── segment/         one interface (get_segmenter / segment_stack)
 │   ├── classical.py threshold, distance watershed, LoG spots
 │   ├── omnipose.py, cellpose.py, stardist.py, bcm3d.py
+├── repair.py        fix masks with the frames before and after
 ├── labels.py        size filters, fragment merging, borders, holes
 ├── delta.py         DeLTA segmentation + tracking (2D phase contrast)
 ├── track/           one interface (track)
 │   ├── lap.py       Hungarian linking, divisions, gap closing
 │   ├── trackastra.py, ultrack.py
+│   ├── colony.py    drift and motion shared by neighbours
+│   ├── edit.py      corrections by hand, examples to learn from
 │   └── lineage.py   family trees, track cleaning, filtering
 ├── measure.py       size, length, width, orientation, skeleton length,
 │                    intensities, shape classes
 ├── growth.py        growth rates, doubling times, cell cycles
 ├── poles.py         old and new poles of rods, and their age
+├── suspects.py      places to check by eye, worst first
+├── maps.py          biofilm depth, density, order, over time
 ├── motion.py        speeds, MSD, persistence, straightness
 ├── cluster.py       colony membership, exits, sparse escape tracking
 ├── flow.py          speeds from optical flow (no tracking needed)
@@ -200,7 +209,8 @@ Conventions used everywhere:
 
 Clean-up (`labels.py`) removes debris below a physical size, merges
 over-segmented fragments into the neighbour they touch most, fills holes
-and drops border cells.
+and drops border cells. `repair_masks` compares every frame with the ones
+before and after it to cut merged cells, join pieces and add missed cells.
 
 ### Tracking
 
@@ -225,6 +235,10 @@ and drops border cells.
   `context: auto`, the examples are synthetic movies simulated to look
   like each stack (cell size, density, motion, growth), optionally
   segmented like the real data (`segment_synthetic: true`).
+- **find_suspects** lists the places where the result looks wrong, worst
+  first; `bttf view config.yaml` opens them in napari one by one, with
+  buttons to correct the tracks. TabulaTrack can learn from the corrected
+  part (`save_examples`).
 - **clean_tracks** rejects implausible divisions (volume not conserved,
   unequal daughters, too soon after the last division) and closes gaps.
 
@@ -256,6 +270,9 @@ generation and founder; `cells.csv` carries `parent`, `generation` and
 - **Growth**: exponential fits of size over time per track
   (`growth_rates`), rolling instantaneous rates, population growth, and
   cell-cycle tables with birth / division sizes for adder / sizer tests.
+- **Biofilm maps**: depth, density and alignment of every cell, thickness
+  and roughness of the biofilm, any measure by depth and time
+  (`add_architecture`, `biofilm_shape`, `biofilm_map`).
 - **Poles**: old and new pole of every rod, followed through the divisions,
   with their age and a confidence (`track_poles`).
 - **Motility**: per-step speeds (optionally relative to the colony),
