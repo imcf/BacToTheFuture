@@ -46,7 +46,7 @@ Contents:
 | `pipeline` | `Pipeline`, `run` and `load_config` for YAML runs. |
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from ._utils import (Progress, Steps, cache_dir,  # noqa: E402
                      enable_logging, quiet_others, um_to_voxels,
