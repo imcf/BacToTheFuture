@@ -453,7 +453,8 @@ class Pipeline:
         cs = self.cfg["segment"]
         nd = self.imgs.ndim - 1
         params = dict(cs["params"])
-        if cs["method"] in ("watershed", "threshold", "spots"):
+        if cs["method"] in ("watershed", "threshold", "spots", "nnunet",
+                            "microsam"):
             params.setdefault("voxel_um", self.voxel)
         if cs["method"] == "bcm3d":
             params.setdefault("voxel_um", float(np.mean(self.voxel)))

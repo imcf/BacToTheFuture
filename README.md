@@ -40,6 +40,8 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `stardist`   | StarDist 2D / 3D segmentation                 |
 | `bcm3d`      | BCM3D 2.0 network (PyTorch port, GPU)         |
 | `bcm3d-tf`   | BCM3D 2.0 original CSBDeep / TensorFlow model |
+| `nnunet`     | nnU-Net, trained on your images (Py >= 3.11, GPU) |
+| `microsam`   | micro-SAM, corrections with clicks (Py >= 3.11) |
 | `trackastra` | Trackastra transformer tracking               |
 | `delta`      | DeLTA 2D segmentation + tracking (Py >= 3.12) |
 | `ultrack`    | Ultrack joint segmentation + tracking         |
@@ -47,7 +49,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
 | `notebook`   | Jupyter orthogonal slice viewer               |
-| `all`        | everything above, except `stardist`, `bcm3d-tf`, `delta` and `tabulatrack` |
+| `all`        | everything above, except `stardist`, `bcm3d-tf`, `nnunet`, `microsam`, `delta` and `tabulatrack` |
 
 - A CUDA GPU speeds up the deep-learning backends but is never required.
 
@@ -151,6 +153,7 @@ bactothefuture/
 ├── segment/         one interface (get_segmenter / segment_stack)
 │   ├── classical.py threshold, distance watershed, LoG spots
 │   ├── omnipose.py, cellpose.py, stardist.py, bcm3d.py
+│   ├── nnunet.py, microsam.py
 │   └── training.py  train BCM3D on simulated copies of a stack
 ├── repair.py        fix masks with the frames before and after
 ├── labels.py        size filters, fragment merging, borders, holes

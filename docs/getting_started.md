@@ -19,6 +19,8 @@ need:
 | `stardist` | StarDist 2D / 3D segmentation |
 | `bcm3d` | BCM3D 2.0 network (PyTorch port, GPU) |
 | `bcm3d-tf` | BCM3D 2.0 original CSBDeep / TensorFlow model |
+| `nnunet` | nnU-Net, trained on your own images (Python ≥ 3.11, GPU) |
+| `microsam` | micro-SAM, corrections with clicks (Python ≥ 3.11) |
 | `trackastra` | Trackastra transformer tracking |
 | `delta` | DeLTA 2D segmentation and tracking (Python 3.12 or later) |
 | `ultrack` | Ultrack joint segmentation and tracking |

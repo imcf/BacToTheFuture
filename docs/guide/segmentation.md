@@ -24,6 +24,8 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 | `stardist` | StarDist 2D / 3D star-convex polygons; with `opp=True` for long cells | `stardist` |
 | `bcm3d` | BCM3D 2.0 CNN + two-round seeded watershed | `bcm3d`, GPU |
 | `delta` | DeLTA U-Net, 2D phase contrast | `delta` |
+| `nnunet` | nnU-Net, trained on your annotated or simulated images, 2D or 3D | `nnunet`, GPU |
+| `microsam` | micro-SAM (Segment Anything for microscopy), 2D planes | `microsam` |
 
 - **watershed**: the distance to the background (in um) peaks along the
   middle of every cell. Seeds are its *h*-dome caps: a rod's ridge stays
@@ -84,6 +86,47 @@ masks = bttf.segment_stack(cubic, "bcm3d", model_dir="models",
   network, nor on a GPU. The training varies from run to run: an earlier one,
   shorter and with other settings, only reached 0.41. Compare with your
   present masks on a few frames checked by eye.
+
+### Train nnU-Net on annotated images
+
+[nnU-Net](https://doi.org/10.1038/s41592-020-01008-z) sets itself up for each
+dataset. It learns the inside and the border of the cells, so that touching
+cells stay apart.
+
+```python
+from bactothefuture.datasets import annotated_biofilm
+from bactothefuture.segment.nnunet import save_nnunet_dataset, train_nnunet
+
+img, true, voxel = annotated_biofilm(3)     # or your own (image, labels)
+data = save_nnunet_dataset([(img, true)], "nnunet", voxel_um=voxel)
+model_dir = train_nnunet(data, epochs=100)
+masks = bttf.segment_stack(movie, "nnunet", model_dir=model_dir,
+                           voxel_um=voxel)
+```
+
+Use a GPU. After a very short training on the CPU (31 minutes, crops of two
+real *V. cholerae* biofilms), it reached an F1 of 0.46 on a crop of a third
+one, where the best watershed reached 0.17; a full training has not been
+tested.
+
+### Correct masks with clicks
+
+micro-SAM needs no training. It is best at single 2D planes (F1 0.55 to 0.58
+on two planes of 3D biofilms, against 0.24 to 0.32 for the watershed) and at
+adding a missed cell with a click:
+
+```python
+import napari
+from bactothefuture.segment.microsam import correct_microsam, corrected_labels
+
+viewer = correct_microsam(img, masks)   # one frame, 2D or 3D
+napari.run()                            # close the window when done
+better = corrected_labels(viewer)
+```
+
+In 3D, tick "Apply to Volume" first. Fully automatic segmentation in 3D
+(`segment_microsam`) has not been tested and needs a lot of memory: at least
+9.4 GB for 16 planes of 128 x 128 pixels.
 
 ## Cleaning the masks
 

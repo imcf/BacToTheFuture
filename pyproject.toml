@@ -44,6 +44,10 @@ stardist = ["stardist>=0.9", "tensorflow-cpu"]
 # BCM3D 2.0: PyTorch port of the CARE net (GPU); csbdeep for the original.
 bcm3d = ["torch>=2.1", "h5py"]
 bcm3d-tf = ["csbdeep>=0.8", "tensorflow-cpu", "h5py"]
+# Both need Python >= 3.11; micro-SAM pins versions that other backends do
+# not like: keep it in its own environment
+nnunet = ["nnunetv2>=2.9; python_version >= '3.11'"]
+microsam = ["micro-sam>=2.0.2,<3; python_version >= '3.11'"]
 trackastra = ["trackastra"]
 # DeLTA 3 (2D phase contrast) needs Python >= 3.12; PyTorch CPU backend
 # here, install delta-microscopy[torch-gpu] yourself for CUDA

@@ -17,6 +17,8 @@ The available methods are listed in `METHODS`:
 | `stardist` | star-convex cells (cocci, short rods) | `[stardist]` |
 | `bcm3d` | dense 3D biofilms (100 nm isotropic voxels) | `[bcm3d]` |
 | `delta` | 2D phase contrast: agar pads, mother machine | `[delta]` |
+| `nnunet` | your kind of cells: trained on your images | `[nnunet]` |
+| `microsam` | single 2D planes, corrections with clicks | `[microsam]` |
 
 Examples
 --------
@@ -44,7 +46,7 @@ from .classical import (foreground, segment_spots, segment_threshold,
                         segment_watershed)
 
 METHODS = ("threshold", "watershed", "spots", "omnipose", "cellpose",
-           "stardist", "bcm3d", "delta")
+           "stardist", "bcm3d", "delta", "nnunet", "microsam")
 
 # load_* keyword arguments of the deep-learning backends
 _LOAD_KW = {
@@ -53,6 +55,8 @@ _LOAD_KW = {
     "stardist": ("model", "ndim"),
     "bcm3d": ("model_dir", "name", "device", "download"),
     "delta": ("presets", "config", "overrides"),
+    "nnunet": ("model_dir", "device", "mirroring"),
+    "microsam": ("model", "device"),
 }
 
 
@@ -131,6 +135,16 @@ def get_segmenter(method: str = "watershed", **params) -> Callable:
                                 **load_kw.get("overrides", {}))
         params.pop("voxel_um", None)  # DeLTA works in pixels
         return lambda img: segment_delta(img, cfg, model, **params)
+    if method == "nnunet":
+        from .nnunet import load_nnunet, segment_nnunet
+
+        model = load_nnunet(**load_kw)
+        return lambda img: segment_nnunet(model, img, **params)
+    if method == "microsam":
+        from .microsam import load_microsam, segment_microsam
+
+        model = load_microsam(**load_kw)
+        return lambda img: segment_microsam(model, img, **params)
     from .bcm3d import load_bcm3d, segment_bcm3d
 
     model = load_bcm3d(**load_kw)
