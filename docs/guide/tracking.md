@@ -20,6 +20,7 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
 | Method | How | Needs |
 | --- | --- | --- |
 | `lap` | Hungarian assignment between consecutive frames, volume-conserving divisions, gap closing | core |
+| `joint` | links and divisions chosen together (integer linear program), costs measured on the movie; best in biofilms | core |
 | `trackastra` | pretrained transformer on masks and images | `trackastra`, GPU advised |
 | `ultrack` | picks the most consistent cells among candidate segmentations | `ultrack` |
 | `delta` | DeLTA segmentation + tracking U-Nets, 2D phase contrast | `delta` |
@@ -36,7 +37,32 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
   predicts where each cell goes from its neighbours, and links again. It
   helped in most of our simulated biofilms (up to 0.05 more links right,
   at worst 0.006 fewer), not with cells that move on their own.
-- **trackastra**: `min_voxels` removes debris first (the attention cost
+- **joint** (no GPU, no extra package): "this cell goes on" and "this cell
+  became these two" compete in one optimisation. A choice is good when
+  the cell moves with its neighbours, grows like the others and keeps its
+  shape, and when two daughters together look like their mother. What is
+  usual is measured on the movie itself. On simulated biofilms:
+
+  | right links / divisions | `lap`, `follow=2` | `joint` |
+  | --- | --- | --- |
+  | 25 min doubling, perfect masks | 0.76 to 0.80 / 0.49 to 0.53 | 1.00 / 1.00 |
+  | 45 min doubling, perfect masks | 0.94 to 0.96 / 0.81 to 0.88 | 1.00 / 1.00 |
+  | masks of a trained network | 0.78 and 0.90 / – | 0.95 and 0.95 / – |
+  | masks with many errors | 0.54 to 0.68 / – | 0.76 to 0.79 / – |
+
+  (one image every 10 min). With wrong masks, `repair_masks` before the
+  tracking helps further (0.76 to 0.82, 0.79 to 0.91 and 0.93 to 0.96 in
+  three movies). Simulated cells grow very regularly, so
+  expect less on real movies. It takes 2 to 20 times longer than `lap`,
+  still seconds for a small movie. Not for cells that glide by more than
+  their length between two frames.
+- **btrack**: learns the speed of every cell, for loose cells that glide
+  fast and straight. In simulated gliders 0.68 to 0.88 of the links were
+  right, against 0.55 to 0.80 with `lap`. In biofilms it is much worse
+  than the others, and it misses most divisions.
+- **trackastra**: uses its `general_2d` model for 2D movies and `ctc` for
+  3D, or [your own](#train-trackastra-on-your-own-movie); bacteria only a
+  few voxels wide are enlarged for the network. `min_voxels` removes debris first (the attention cost
   grows with the square of the number of objects); `max_distance` (voxels)
   bounds the links. A GPU failure, for example the Windows display
   watchdog, falls back to the CPU.
@@ -46,6 +72,21 @@ lineage, tracked = bttf.track(masks, imgs, method="trackastra",
   unique across mother-machine channels.
 - **tabulatrack**: see [TabulaTrack](#tabulatrack-with-an-automatic-synthetic-context)
   below.
+
+## Train Trackastra on your own movie
+
+`finetune_on_stack` simulates movies that look like yours and trains
+Trackastra further on them; corrected tracks (`save_examples`) can be added.
+
+```python
+r = bttf.finetune_on_stack(imgs, masks, voxel, "models", "mine")
+lineage, tracked = bttf.track(masks, imgs, "trackastra", voxel_um=voxel,
+                              mode="ilp", model_name=r["model"])
+```
+
+On five simulated biofilms, 0.89 to 0.99 of the links were right after the
+training, 0.72 to 0.92 before. It took 10 to 14 minutes on one CPU core. For
+these biofilms, `joint` was still better, without any training.
 
 ## TabulaTrack with an automatic synthetic context
 

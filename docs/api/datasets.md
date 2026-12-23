@@ -1,0 +1,3 @@
+# Example data
+
+::: bactothefuture.datasets

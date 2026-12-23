@@ -17,17 +17,15 @@ def test_opp_plumbing(monkeypatch):
     """Arguments reach `predict` and the fusion; no dependency needed."""
     seen = {}
 
-    def naive_fusion(dist, prob, rays, **kw):
-        seen.update(kw, rays=rays)
-        return np.full((8, 10), 3, np.uint16)  # larger than the image
+    def fuse(prob, dist, shape, grid, thresh, rays, patience):
+        seen.update(shape=shape, grid=grid, thresh=thresh, rays=rays,
+                    patience=patience)
+        return np.zeros(shape, np.int32)
 
-    fusion = ModuleType("fake_fusion")
-    fusion.naive_fusion = naive_fusion
     rays3d = ModuleType("fake_rays3d")
     rays3d.rays_from_json = lambda j: ("rays", j)
-    fakes = {"merge_stardist_masks.naive_fusion": fusion,
-             "stardist.rays3d": rays3d}
-    monkeypatch.setattr(bs, "require", fakes.__getitem__)
+    monkeypatch.setattr(bs, "require", {"stardist.rays3d": rays3d}.get)
+    monkeypatch.setattr(bs, "fuse_shapes", fuse)
 
     def predict(x, n_tiles=None, **kw):
         seen.update(n_tiles=n_tiles, predict_kw=kw)
@@ -37,26 +35,50 @@ def test_opp_plumbing(monkeypatch):
                             thresholds=SimpleNamespace(prob=0.42),
                             predict=predict)
     img = np.random.default_rng(0).random((7, 9))
-    lab = bs.segment_stardist(model, img, opp=True, n_tiles=(1, 2),
-                              show_tile_progress=False)
-    assert lab.shape == (7, 9) and lab.dtype == np.int32
-    assert seen["prob_thresh"] == 0.42 and seen["grid"] == (2, 2)
-    assert seen["rays"] is None and seen["max_full_overlaps"] == 30
-    assert seen["n_tiles"] == (1, 2)
-    assert seen["predict_kw"] == {"show_tile_progress": False}
-
+    bs.segment_stardist(model, img, opp=True, n_tiles=(1, 2),
+                        show_tile_progress=False)
+    assert seen == {"n_tiles": (1, 2), "shape": (7, 9), "grid": (2, 2),
+                    "predict_kw": {"show_tile_progress": False},
+                    "thresh": 0.42, "rays": None, "patience": 2}
     bs.segment_stardist(model, img, opp=True, prob_thresh=0.7,
-                        opp_kwargs={"max_full_overlaps": 5})
-    assert seen["prob_thresh"] == 0.7 and seen["max_full_overlaps"] == 5
+                        opp_patience=5)
+    assert seen["thresh"] == 0.7 and seen["patience"] == 5
     with pytest.raises(ValueError, match="nms_thresh"):
         bs.segment_stardist(model, img, opp=True, nms_thresh=0.3)
-
     model.config = SimpleNamespace(grid=(1, 2, 2), rays_json="j")
-    fusion.naive_fusion = lambda d, p, rays, **kw: (
-        seen.update(rays=rays) or np.zeros((4, 8, 10), np.uint16))
-    assert bs.segment_stardist(model, np.zeros((3, 7, 9)),
-                               opp=True).shape == (3, 7, 9)
-    assert seen["rays"] == ("rays", "j")
+    bs.segment_stardist(model, np.zeros((3, 7, 9)), opp=True)
+    assert seen["rays"] == ("rays", "j") and seen["shape"] == (3, 7, 9)
+
+
+def test_fusion_rule(monkeypatch):
+    """Pieces that overlap make one cell; a later cell takes only the rest."""
+    def squares(dists, points, shape):  # fake shapes: squares
+        out = np.zeros(shape, int)
+        (y, x), r = np.asarray(points)[0], int(dists[0, 0])
+        out[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1] = 1
+        return out
+
+    geometry = ModuleType("fake_geometry")
+    geometry.polygons_to_label = squares
+    monkeypatch.setattr(bs, "require", {"stardist.geometry": geometry}.get)
+    prob = np.zeros((10, 20))
+    dist = np.full((10, 20, 4), 2.0)
+    prob[4, [3, 5, 7]] = 0.9, 0.8, 0.7  # each piece reaches the next point
+    prob[4, 12] = 0.6                   # another cell
+    prob[9, 19] = 0.3                   # too weak
+    keep = prob.copy()
+    lab = bs.fuse_shapes(prob, dist, (9, 19), (1, 1), 0.5)
+    assert lab.shape == (9, 19) and lab.dtype == np.int32
+    assert lab.max() == 2 and (lab == 1).sum() == 45  # 5 rows x 9 columns
+    assert set(np.flatnonzero((lab == 2).any(0))) == set(range(10, 15))
+    np.testing.assert_array_equal(prob, keep)
+    dist[4, 12] = 5  # covers point 7, but that one already has a cell
+    lab = bs.fuse_shapes(prob, dist, (10, 20), (1, 1), 0.5)
+    assert lab.max() == 2 and lab[4, 7] == 1 and lab[4, 10] == 2
+    prob[4, 12] = 0.95  # now first: it takes the chain of pieces along
+    lab = bs.fuse_shapes(prob, dist, (10, 20), (1, 1), 0.5)
+    assert lab.max() == 1 and lab[4, 3] == 1
+    assert bs.fuse_shapes(prob * 0, dist, (10, 20), (1, 1)).max() == 0
 
 
 class Oracle:
@@ -136,12 +158,12 @@ RODS = {
 def test_opp_long_rods(ndim, grid):
     """OPP keeps long rods whole where NMS cuts them."""
     pytest.importorskip("stardist")
-    pytest.importorskip("merge_stardist_masks")
     truth = RODS[ndim]
     model = Oracle(truth, grid)
     img = (truth > 0).astype(np.float32)
     nms = bs.segment_stardist(model, img, normalize=False)
-    opp = bs.segment_stardist(model, img, normalize=False, opp=True)
+    opp = bs.segment_stardist(model, img, normalize=False, opp=True,
+                              opp_patience=30)
     assert opp.shape == truth.shape and opp.dtype == np.int32
     n = truth.max()
     assert len(np.unique(opp)) - 1 == n
@@ -156,7 +178,6 @@ def test_opp_long_rods(ndim, grid):
 def test_opp_bent_rod(grid):
     """A half ring is far from star-convex and still comes out as one."""
     pytest.importorskip("stardist")
-    pytest.importorskip("merge_stardist_masks")
     from stardist.geometry import star_dist
     from stardist.utils import edt_prob
 
@@ -168,6 +189,24 @@ def test_opp_bent_rod(grid):
     model.config.grid = grid
     model.dist = np.maximum(star_dist(truth, 32, grid=grid), 1e-3)
     model.prob = edt_prob(truth).astype(np.float32)[::grid[0], ::grid[1]]
-    lab = bs.segment_stardist(model, truth > 0, normalize=False, opp=True)
+    lab = bs.segment_stardist(model, truth > 0, normalize=False, opp=True,
+                              opp_patience=30)
     assert lab.shape == truth.shape and lab.max() == 1
     assert best_ious(truth, lab)[0] > 0.85
+
+
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_same_as_published_package(ndim):
+    """Same cells as merge-stardist-masks (they differ by rounding)."""
+    pytest.importorskip("stardist")
+    fusion = pytest.importorskip("merge_stardist_masks.naive_fusion")
+    truth = RODS[ndim]
+    model = Oracle(truth, 2)
+    ours = bs.fuse_shapes(model.prob, model.dist, truth.shape, (2,) * ndim,
+                          0.3, model.rays, 30)
+    package = fusion.naive_fusion(
+        model.dist, model.prob, model.rays, prob_thresh=0.3,
+        grid=(2,) * ndim, max_full_overlaps=30)
+    package = package[tuple(slice(n) for n in truth.shape)]
+    assert ours.max() == package.max()
+    assert min(best_ious(package, ours)) > 0.9

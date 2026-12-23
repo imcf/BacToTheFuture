@@ -12,4 +12,8 @@
 
 ::: bactothefuture.segment.bcm3d
 
+::: bactothefuture.segment.nnunet
+
+::: bactothefuture.segment.microsam
+
 ::: bactothefuture.segment.training

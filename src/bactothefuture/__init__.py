@@ -79,7 +79,10 @@ from .registration import (apply_drift, cluster_drift,  # noqa: E402
                            estimate_drift)
 from .repair import repair_masks  # noqa: E402
 from .segment import get_segmenter, segment, segment_stack  # noqa: E402
-from .segment.training import train_bcm3d, train_on_stack  # noqa: E402
+from .track.finetune import (  # noqa: E402
+    finetune_on_stack, finetune_trackastra)
+from .segment.training import (  # noqa: E402
+    estimate_blur, train_bcm3d, train_on_masks, train_on_stack)
 from .suspects import find_suspects  # noqa: E402
 from .synthetic import (synthetic_cells, synthetic_from_stack,  # noqa: E402
                         synthetic_movie, synthetic_params, synthetic_rods)
@@ -99,7 +102,8 @@ __all__ = [
     "to_isotropic", "normalize", "norm_limits", "apply_norm", "preprocess",
     "estimate_drift", "cluster_drift", "apply_drift",
     "segment", "segment_stack", "get_segmenter",
-    "train_on_stack", "train_bcm3d",
+    "train_on_stack", "train_on_masks", "train_bcm3d", "estimate_blur",
+    "finetune_on_stack", "finetune_trackastra",
     "filter_by_size", "drop_small_labels", "merge_fragments", "merge_small",
     "split_by_cores",
     "fill_holes",

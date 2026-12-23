@@ -38,17 +38,19 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `omnipose`   | Omnipose segmentation                         |
 | `cellpose`   | Cellpose / Cellpose-SAM segmentation          |
 | `stardist`   | StarDist 2D / 3D segmentation                 |
-| `stardist-opp`| StarDist for long cells (Py < 3.13, numpy < 2)|
 | `bcm3d`      | BCM3D 2.0 network (PyTorch port, GPU)         |
 | `bcm3d-tf`   | BCM3D 2.0 original CSBDeep / TensorFlow model |
+| `nnunet`     | nnU-Net, trained on your images (Py >= 3.11, GPU) |
+| `microsam`   | micro-SAM, corrections with clicks (Py >= 3.11) |
 | `trackastra` | Trackastra transformer tracking               |
 | `delta`      | DeLTA 2D segmentation + tracking (Py >= 3.12) |
 | `ultrack`    | Ultrack joint segmentation + tracking         |
+| `btrack`     | btrack, for fast gliding cells                |
 | `tabulatrack`| TabulaTrack + Causilo tracking (Py 3.11-3.12) |
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
 | `notebook`   | Jupyter orthogonal slice viewer               |
-| `all`        | everything above, except `stardist`, `stardist-opp`, `bcm3d-tf`, `delta` and `tabulatrack` |
+| `all`        | everything above, except `cellpose`, `stardist`, `bcm3d-tf`, `nnunet`, `microsam`, `delta`, `btrack` and `tabulatrack` |
 
 - A CUDA GPU speeds up the deep-learning backends but is never required.
 
@@ -152,13 +154,15 @@ bactothefuture/
 ├── segment/         one interface (get_segmenter / segment_stack)
 │   ├── classical.py threshold, distance watershed, LoG spots
 │   ├── omnipose.py, cellpose.py, stardist.py, bcm3d.py
+│   ├── nnunet.py, microsam.py
 │   └── training.py  train BCM3D on simulated copies of a stack
 ├── repair.py        fix masks with the frames before and after
 ├── labels.py        size filters, fragment merging, borders, holes
 ├── delta.py         DeLTA segmentation + tracking (2D phase contrast)
 ├── track/           one interface (track)
 │   ├── lap.py       Hungarian linking, divisions, gap closing
-│   ├── trackastra.py, ultrack.py
+│   ├── joint.py, btrack.py, trackastra.py, ultrack.py
+│   ├── finetune.py  train Trackastra on simulated copies of a movie
 │   ├── colony.py    drift and motion shared by neighbours
 │   ├── edit.py      corrections by hand, examples to learn from
 │   └── lineage.py   family trees, track cleaning, filtering
@@ -172,6 +176,7 @@ bactothefuture/
 ├── cluster.py       colony membership, exits, sparse escape tracking
 ├── flow.py          speeds from optical flow (no tracking needed)
 ├── evaluate.py      segmentation / division / CTC scores
+├── datasets.py      real annotated biofilms, trained StarDist networks
 ├── pipeline.py      YAML-driven pipeline with step caching
 ├── cli.py           the `bttf` command
 └── viz/             napari, Jupyter and matplotlib helpers
@@ -221,6 +226,10 @@ before and after it to cut merged cells, join pieces and add missed cells.
   daughter when the two add up to the mother's volume; an unmatched
   mother with two new neighbours is detected the same way. Track ends are
   then joined to later starts across up to `max_gap` missing frames.
+- **joint**: links and divisions compete in one optimisation, with costs
+  measured on the movie itself: the best choice for growing biofilms.
+- **btrack**: learns the speed of every cell; for loose cells that glide
+  fast and straight.
 - **trackastra**: pretrained transformer; `min_voxels` removes debris
   first (the attention cost grows with the square of the number of
   objects) and a GPU failure (for example the Windows display watchdog)
@@ -251,6 +260,8 @@ each track in `parent`:
 | Tracker    | Where the mother comes from                          |
 |------------|------------------------------------------------------|
 | lap        | volume-conserving division detection                 |
+| joint      | divisions chosen together with the links             |
+| btrack     | its division hypotheses                              |
 | trackastra | its division edges (`graph_to_ctc`)                  |
 | ultrack    | `parent_track_id` of the ILP solution                |
 | delta      | its lineage, converted to the CTC convention         |

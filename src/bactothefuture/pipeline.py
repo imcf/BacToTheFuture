@@ -177,6 +177,39 @@ def config_template() -> str:
             .read_text(encoding="utf-8"))
 
 
+def _model_files(section: dict) -> dict:
+    """Return the state of the model files a step uses, for its cache key.
+
+    A model trained again under the same name must not give old results.
+
+    Parameters
+    ----------
+    section : dict
+        `segment` or `track` settings.
+
+    Returns
+    -------
+    dict
+        `model_files`: name, size and date of each file; empty for
+        published models, given by name.
+    """
+    params = section.get("params") or {}
+    files = []
+    for key in ("model_dir", "model", "model_name", "model_type",
+                "pretrained_model"):
+        value = params.get(key)
+        if not value or not isinstance(value, (str, Path)):
+            continue
+        path = Path(value)
+        if key == "model_dir" and params.get("name"):
+            path = path / str(params["name"])
+        if path.exists():
+            found = [path] if path.is_file() else path.rglob("*")
+            files += [[f.as_posix(), f.stat().st_size, f.stat().st_mtime_ns]
+                      for f in sorted(found) if f.is_file()]
+    return {"model_files": files} if files else {}
+
+
 class Pipeline:
     """Run the steps of a configuration one by one or all at once.
 
@@ -415,7 +448,8 @@ class Pipeline:
         if self.imgs is None:
             self.load()
         cs = self.cfg["segment"]
-        d = self._dir("segment", load=self._keys.get("load"), segment=cs)
+        d = self._dir("segment", load=self._keys.get("load"), segment=cs,
+                      **_model_files(cs))
         hit = self._load(d, "masks.tif")
         if hit is not None:
             self.masks = hit[0].astype(np.int32)
@@ -453,7 +487,8 @@ class Pipeline:
         cs = self.cfg["segment"]
         nd = self.imgs.ndim - 1
         params = dict(cs["params"])
-        if cs["method"] in ("watershed", "threshold", "spots"):
+        if cs["method"] in ("watershed", "threshold", "spots", "nnunet",
+                            "microsam"):
             params.setdefault("voxel_um", self.voxel)
         if cs["method"] == "bcm3d":
             params.setdefault("voxel_um", float(np.mean(self.voxel)))
@@ -686,9 +721,10 @@ class Pipeline:
         -------
         dict
             The repair of the masks, and the contents of folders with
-            examples for TabulaTrack: they can change under the same name.
+            examples for TabulaTrack or with a model: they can change
+            under the same name.
         """
-        out = {}
+        out = _model_files(self.cfg["track"])
         if "repair" in self._keys:
             out["repair"] = self._keys["repair"]
         context = self.cfg["track"].get("params", {}).get("context", "auto")

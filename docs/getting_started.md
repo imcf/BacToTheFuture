@@ -17,16 +17,18 @@ need:
 | `omnipose` | Omnipose segmentation |
 | `cellpose` | Cellpose / Cellpose-SAM segmentation |
 | `stardist` | StarDist 2D / 3D segmentation |
-| `stardist-opp` | StarDist for long cells (Python < 3.13, numpy < 2) |
 | `bcm3d` | BCM3D 2.0 network (PyTorch port, GPU) |
 | `bcm3d-tf` | BCM3D 2.0 original CSBDeep / TensorFlow model |
+| `btrack` | btrack, for fast gliding cells |
+| `nnunet` | nnU-Net, trained on your own images (Python ≥ 3.11, GPU) |
+| `microsam` | micro-SAM, corrections with clicks (Python ≥ 3.11) |
 | `trackastra` | Trackastra transformer tracking |
 | `delta` | DeLTA 2D segmentation and tracking (Python 3.12 or later) |
 | `ultrack` | Ultrack joint segmentation and tracking |
 | `eval` | Cell Tracking Challenge metrics (traccuracy) |
 | `napari` | napari viewer and track browser |
 | `notebook` | Jupyter orthogonal slice viewer |
-| `all` | everything above |
+| `all` | everything above, except `cellpose`, `stardist`, `bcm3d-tf`, `btrack`, `nnunet`, `microsam` and `delta` |
 
 ```bash
 pip install "bactothefuture[io,omnipose,trackastra,napari]"

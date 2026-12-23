@@ -76,6 +76,7 @@ nav:
   - Clusters and escape: api/cluster.md
   - Optical flow: api/flow.md
   - Evaluation: api/evaluate.md
+  - Example data: api/datasets.md
   - Visualisation: api/viz.md
   - Utilities: api/utils.md
 

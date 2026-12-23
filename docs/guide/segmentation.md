@@ -21,9 +21,11 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 | `spots` | Laplacian-of-Gaussian seeds, watershed on intensity | core |
 | `omnipose` | Omnipose network (rods, filaments, 2D and 3D) | `omnipose`, GPU advised |
 | `cellpose` | Cellpose / Cellpose-SAM | `cellpose`, GPU advised |
-| `stardist` | StarDist 2D / 3D star-convex polygons; with `opp=True` for long cells | `stardist`, `stardist-opp` |
+| `stardist` | StarDist 2D / 3D star-convex polygons; with `opp=True` for long cells | `stardist` |
 | `bcm3d` | BCM3D 2.0 CNN + two-round seeded watershed | `bcm3d`, GPU |
 | `delta` | DeLTA U-Net, 2D phase contrast | `delta` |
+| `nnunet` | nnU-Net, trained on your annotated or simulated images, 2D or 3D | `nnunet`, GPU |
+| `microsam` | micro-SAM (Segment Anything for microscopy), 2D planes | `microsam` |
 
 - **watershed**: the distance to the background (in um) peaks along the
   middle of every cell. Seeds are its *h*-dome caps: a rod's ridge stays
@@ -37,8 +39,13 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 - **stardist with `opp=True`**: StarDist describes a cell by rays from one
   point, which cannot reach the ends of a long or curved bacterium. OPP
   (Jelli et al. 2023, [doi](https://doi.org/10.1111/mmi.15064)) joins the
-  overlapping pieces of each cell instead of keeping one. It needs the
-  `stardist-opp` extra, in its own environment (Python < 3.13, numpy < 2).
+  overlapping pieces of each cell instead of keeping one. A 3D network
+  trained on real *V. cholerae* biofilms is available
+  (`bactothefuture.datasets.download_stardist_opp`, voxels of 0.1 x 0.061 x
+  0.061 um). On crops of two of these biofilms (among those it was trained
+  on), F1 went from 0.61 to 0.77 with OPP on one, and from 0.59 to 0.50 on
+  the other: try both. For rods over six times longer than wide, set
+  `opp_patience=30`. It is slow in 3D: minutes for 700 cells.
 - **bcm3d**: the BCM3D 2.0 network and its two-round seeded watershed, for
   dense 3D biofilms at 100 nm voxels. A PyTorch port reads the original
   Keras weights, so it runs on the GPU on Windows too
@@ -50,7 +57,7 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 Parameters of each method are listed in the
 [API reference](../api/segment.md).
 
-### Train BCM3D on your own biofilm (experimental)
+### Train BCM3D on your own biofilm
 
 For dense 3D fluorescence stacks, without any annotation. Rough masks of a
 few frames give the size and crowding of your cells; simulated biofilms that
@@ -64,21 +71,83 @@ masks = bttf.segment_stack(cubic, "bcm3d", model_dir="models",
                            name="mine", voxel_um=r["work_um"])
 ```
 
-- Use raw images and a GPU, and start from a published network
-  (`bttf download-bcm3d`).
+- Use raw images and a GPU; `start` (a published network, from
+  `bttf download-bcm3d`) is optional.
+- **It works on real images.** Trained on one raw image of a *V. cholerae*
+  biofilm (10 minutes on a CPU, small network, from scratch, no annotation),
+  it found the cells of that biofilm with an F1 of 0.57 to 0.62 (hand-drawn
+  outlines), and those of two other biofilms with 0.77 and 0.82
+  (semi-automatic outlines). The best of 12 watershed settings reached 0.07
+  to 0.21. One training only. The published StarDist network, trained on
+  such annotated cells, has similar scores.
+- The blur of the microscope is measured on your images (`estimate_blur`), or
+  give the image of a bead (`psf`). Strong blur stays a limit: on simulated
+  biofilms F1 was 0.91, 0.67 with 1.5 times more blur and 0.31 with twice
+  more. When the blur along z nears half a cell width, stacked cells can
+  hardly be separated.
 - Open `models/mine/simulated.tif` beside your stack. If they do not look
-  alike, set `psf_sigma_um` (blur; or `psf`, the image of a bead), `cell_um`
-  or `optics` and train again.
-- **The blur decides.** On simulated biofilms with about the blur of the
-  training images, a small network trained from scratch (13 minutes on a CPU)
-  found the cells with an F1 of 0.99, and of 0.96 and 0.97 on two biofilms it
-  had not seen, against 0.29 to 0.39 for the watershed. With 1.5 times more
-  blur, 0.96 became about 0.79, and with twice more, 0.36. Measure the blur
-  with beads if you can.
-- It has not been tested on real images, nor starting from a published
-  network, nor on a GPU. The training varies from run to run: an earlier one,
-  shorter and with other settings, only reached 0.41. Compare with your
-  present masks on a few frames checked by eye.
+  alike, set `cell_um` or `optics` and train again. Two trainings differ by
+  about 0.05 in F1. Not tested on a GPU, nor from a published network.
+
+### Improve it with your corrections
+
+Correct a part of one image, best a column of 200 cells or more over the whole
+depth, write -1 where you corrected nothing, and train further:
+
+```python
+masks = masks.astype("int32")
+masks[:, :, :, 200:] = -1               # not corrected
+r = bttf.train_on_masks(imgs, masks, voxel, "models", "tuned",
+                        start="models/mine")
+print(r["f1_before"], r["f1_after"])    # on a part kept aside
+```
+
+In the biofilm above, F1 went from 0.57 to 0.65 with 780 corrected cells and
+to 0.63 with 200; on another biofilm it fell, from 0.82 to 0.75 and 0.71. So
+use the result for images like the corrected one.
+
+### Train nnU-Net on annotated images
+
+[nnU-Net](https://doi.org/10.1038/s41592-020-01008-z) sets itself up for each
+dataset. It learns the inside and the border of the cells, so that touching
+cells stay apart.
+
+```python
+from bactothefuture.datasets import annotated_biofilm
+from bactothefuture.segment.nnunet import save_nnunet_dataset, train_nnunet
+
+img, true, voxel = annotated_biofilm(3)     # or your own (image, labels)
+data = save_nnunet_dataset([(img, true)], "nnunet", voxel_um=voxel)
+model_dir = train_nnunet(data, epochs=100)
+masks = bttf.segment_stack(movie, "nnunet", model_dir=model_dir,
+                           voxel_um=voxel)
+```
+
+Use a GPU. After a very short training on the CPU (14 minutes, crops of two
+real *V. cholerae* biofilms), it reached an F1 of 0.41 on a crop of a third
+one, where the best watershed reached 0.17; a full training has not been
+tested. Volumes with thick z steps are resampled to cubic voxels, which takes
+more memory.
+
+### Correct masks with clicks
+
+micro-SAM needs no training. It is best at single 2D planes (F1 0.55 to 0.58
+on two planes of 3D biofilms, against 0.24 to 0.32 for the watershed) and at
+adding a missed cell with a click:
+
+```python
+import napari
+from bactothefuture.segment.microsam import correct_microsam, corrected_labels
+
+viewer = correct_microsam(img, masks)   # one frame, 2D or 3D
+napari.run()                            # close the window when done
+better = corrected_labels(viewer)
+```
+
+In 3D, tick "Apply to Volume" first. Do not use it for automatic
+segmentation in 3D: on two crops it found fewer than half of the cells (F1
+0.15 and 0.20, below the watershed), and it needed 11 GB for 16 planes of 128
+x 128 pixels.
 
 ## Cleaning the masks
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gc
 import warnings
+from pathlib import Path
 
 import numpy as np
 
@@ -20,10 +21,11 @@ from ..labels import filter_by_size
 
 
 def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
-                     mode: str = "greedy", model_name: str = "ctc",
+                     mode: str = "greedy", model_name=None,
                      device: str = "cuda", batch_size: int = 1,
                      min_voxels: int = 0, max_distance: float = 256,
-                     fallback_cpu: bool = True):
+                     fallback_cpu: bool = True, voxel_um=1.0,
+                     rescale: bool = True):
     """Link masks over time with a pretrained Trackastra model.
 
     Needs the optional `trackastra` and `torch` packages and, for
@@ -43,9 +45,10 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
     mode : str, optional
         `"greedy"` (allows divisions), `"greedy_nodiv"` or `"ilp"`
         (default `"greedy"`).
-    model_name : str, optional
-        `"ctc"` (2D and 3D), `"general_2d"`, or a path to a model folder
-        (default `"ctc"`).
+    model_name : str, Path or None, optional
+        `"ctc"` (2D and 3D), `"general_2d"`, or the path of a model
+        folder, e.g. "models/mine" of `finetune_on_stack`; None =
+        `"general_2d"` for 2D movies, `"ctc"` for 3D (default None).
     device : str, optional
         `"cuda"`, `"mps"` or `"cpu"` (default `"cuda"`).
     batch_size : int, optional
@@ -62,6 +65,15 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
         voxels: set it from the real motion).
     fallback_cpu : bool, optional
         Rerun on the CPU if the GPU fails (default True).
+    voxel_um : float or sequence of float, optional
+        Voxel size in um, one value or one per axis. Only the ratio of
+        the axes matters: give it if the planes are thicker than the
+        pixels (default 1.0).
+    rescale : bool, optional
+        Let a published model see cubic voxels, and cells less than 16
+        voxels wide enlarged to that size; without it, most links are
+        lost on small cells in 3D. The masks do not change, and the
+        models of a folder are used as they are (default True).
 
     Returns
     -------
@@ -73,6 +85,8 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
     See Also
     --------
     track_lap : CPU tracker without extra dependencies.
+    bactothefuture.track.finetune.finetune_on_stack : Train the model
+        further on movies that look like yours.
 
     Examples
     --------
@@ -83,6 +97,7 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
     >>> lineage, tracked = track_trackastra(
     ...     imgs, masks, device="cpu")  # doctest: +SKIP
     """
+    imgs, masks = np.asarray(imgs), np.asarray(masks)
     torch = require("torch")
     model_mod = require("trackastra.model")
     from trackastra.tracking import graph_to_ctc
@@ -100,6 +115,16 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
     if min_voxels:
         masks = filter_by_size(masks, min_voxels, stack=True)
 
+    from .finetune import _cell_sizes, _model_zoom, _rescale
+
+    if model_name is None:
+        model_name = "general_2d" if np.ndim(masks) == 3 else "ctc"
+    folder = ("/" in str(model_name) or "\\" in str(model_name)
+              or Path(model_name).is_dir())
+    zoom = None
+    if rescale and not folder and np.any(masks):
+        zoom = _model_zoom(_cell_sizes(masks), voxel_um, masks.ndim - 1)
+
     def run(dev, bs):
         """Track on device `dev` with batch size `bs`.
 
@@ -115,13 +140,15 @@ def track_trackastra(imgs: np.ndarray, masks: np.ndarray,
         tuple
             Trackastra `(graph, tracked)`.
         """
-        p = model_name
+        p = str(model_name)
         # Trackastra logs and prints at every step: keep its errors only,
         # and turn its progress bars into bactothefuture progress lines
         with quiet_others():
-            model = (model_mod.Trackastra.from_folder(p, device=dev)
-                     if "/" in p or "\\" in p
+            model = (model_mod.Trackastra.from_folder(Path(p), device=dev)
+                     if folder
                      else model_mod.Trackastra.from_pretrained(p, device=dev))
+            if zoom is not None and model.train_args["features"] == "wrfeat":
+                _rescale(model.transformer, zoom)
             # n_workers: feature extraction (regionprops per frame), all CPUs
             return model.track(imgs, masks, mode=mode, batch_size=bs,
                                max_distance=max_distance, n_workers=n_cpus(),
