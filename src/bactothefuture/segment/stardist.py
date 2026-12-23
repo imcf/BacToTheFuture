@@ -65,7 +65,7 @@ def load_stardist(model: str = "2D_versatile_fluo", ndim: int = 2):
 def segment_stardist(model, img: np.ndarray, prob_thresh=None,
                      nms_thresh=None, n_tiles=None,
                      normalize: bool = True, opp: bool = False,
-                     opp_patience: int = 30,
+                     opp_patience: int = 2,
                      **kwargs) -> np.ndarray:
     """Segment a 2D image or 3D volume with StarDist.
 
@@ -89,8 +89,8 @@ def segment_stardist(model, img: np.ndarray, prob_thresh=None,
         Fuse overlapping predictions (OPP, Jelli et al. 2023) instead of
         non-maximum suppression, for long or curved cells (default False).
     opp_patience : int, optional
-        See `patience` in `fuse_shapes`; raise it if long cells are still
-        cut (default 30).
+        See `patience` in `fuse_shapes`: raise it, e.g. to 30, if long
+        cells are cut (default 2).
     **kwargs
         Passed to `predict_instances`, or to `predict` with `opp=True`.
 
@@ -179,7 +179,7 @@ def _segment_opp(model, x: np.ndarray, prob_thresh, n_tiles,
 
 def fuse_shapes(prob: np.ndarray, dist: np.ndarray, shape: tuple,
                 grid: tuple, prob_thresh: float = 0.5, rays=None,
-                patience: int = 30) -> np.ndarray:
+                patience: int = 2) -> np.ndarray:
     """Join the overlapping shapes StarDist predicts for one cell (OPP).
 
     Starting from the most probable point, the shapes predicted at the
@@ -203,7 +203,10 @@ def fuse_shapes(prob: np.ndarray, dist: np.ndarray, shape: tuple,
         Rays of a 3D model (default None, 2D).
     patience : int, optional
         A cell is complete after this many shapes in a row, plus one, that
-        add nothing (default 30). The published 2 cuts long rods.
+        add nothing (default 2, as published). More keeps rods over about
+        six times longer than wide in one piece, but merges more
+        neighbours: on two real *V. cholerae* biofilms, 2 was better than
+        30.
 
     Returns
     -------

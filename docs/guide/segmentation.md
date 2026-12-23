@@ -37,7 +37,13 @@ masks = bttf.segment_stack(frames, seg)             # T(Z)YX
 - **stardist with `opp=True`**: StarDist describes a cell by rays from one
   point, which cannot reach the ends of a long or curved bacterium. OPP
   (Jelli et al. 2023, [doi](https://doi.org/10.1111/mmi.15064)) joins the
-  overlapping pieces of each cell instead of keeping one.
+  overlapping pieces of each cell instead of keeping one. A 3D network
+  trained on real *V. cholerae* biofilms is available
+  (`bactothefuture.datasets.download_stardist_opp`, voxels of 0.1 x 0.061 x
+  0.061 um). On crops of two of these biofilms (among those it was trained
+  on), F1 went from 0.61 to 0.77 with OPP on one, and from 0.59 to 0.50 on
+  the other: try both. For rods over six times longer than wide, set
+  `opp_patience=30`. It is slow in 3D: minutes for 700 cells.
 - **bcm3d**: the BCM3D 2.0 network and its two-round seeded watershed, for
   dense 3D biofilms at 100 nm voxels. A PyTorch port reads the original
   Keras weights, so it runs on the GPU on Windows too

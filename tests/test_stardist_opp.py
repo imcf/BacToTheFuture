@@ -39,7 +39,7 @@ def test_opp_plumbing(monkeypatch):
                         show_tile_progress=False)
     assert seen == {"n_tiles": (1, 2), "shape": (7, 9), "grid": (2, 2),
                     "predict_kw": {"show_tile_progress": False},
-                    "thresh": 0.42, "rays": None, "patience": 30}
+                    "thresh": 0.42, "rays": None, "patience": 2}
     bs.segment_stardist(model, img, opp=True, prob_thresh=0.7,
                         opp_patience=5)
     assert seen["thresh"] == 0.7 and seen["patience"] == 5
@@ -162,7 +162,8 @@ def test_opp_long_rods(ndim, grid):
     model = Oracle(truth, grid)
     img = (truth > 0).astype(np.float32)
     nms = bs.segment_stardist(model, img, normalize=False)
-    opp = bs.segment_stardist(model, img, normalize=False, opp=True)
+    opp = bs.segment_stardist(model, img, normalize=False, opp=True,
+                              opp_patience=30)
     assert opp.shape == truth.shape and opp.dtype == np.int32
     n = truth.max()
     assert len(np.unique(opp)) - 1 == n
@@ -188,7 +189,8 @@ def test_opp_bent_rod(grid):
     model.config.grid = grid
     model.dist = np.maximum(star_dist(truth, 32, grid=grid), 1e-3)
     model.prob = edt_prob(truth).astype(np.float32)[::grid[0], ::grid[1]]
-    lab = bs.segment_stardist(model, truth > 0, normalize=False, opp=True)
+    lab = bs.segment_stardist(model, truth > 0, normalize=False, opp=True,
+                              opp_patience=30)
     assert lab.shape == truth.shape and lab.max() == 1
     assert best_ious(truth, lab)[0] > 0.85
 
