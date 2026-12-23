@@ -59,6 +59,7 @@ tabulatrack = [
     "tabulatrack>=0.1,<0.2; python_version >= '3.11' and python_version < '3.13'",
     "causilo==1.0.3; python_version >= '3.11' and python_version < '3.13'",
 ]
+btrack = ["btrack>=0.7,<0.8"]
 eval = ["traccuracy>=0.4"]
 napari = ["napari[all]", "magicgui"]
 notebook = ["ipywidgets>=8", "matplotlib>=3.7"]

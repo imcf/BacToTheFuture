@@ -40,7 +40,9 @@ register:
 repair: null
 
 track:
-  method: lap             # lap | trackastra | ultrack | tabulatrack
+  method: lap             # lap | joint | trackastra | ultrack | tabulatrack |
+  # btrack. The params below are for lap; joint (best in biofilms) knows
+  #   max_step_um, max_gap, divisions, follow (2) and end_cost
   # tabulatrack params: context (auto | bank | path | list), n_synthetic,
   #   segment_synthetic, device, model (see docs: Tracking)
   params:

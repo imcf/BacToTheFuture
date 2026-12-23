@@ -45,6 +45,7 @@ results export to Fiji / TrackMate and the Cell Tracking Challenge format.
 | `trackastra` | Trackastra transformer tracking               |
 | `delta`      | DeLTA 2D segmentation + tracking (Py >= 3.12) |
 | `ultrack`    | Ultrack joint segmentation + tracking         |
+| `btrack`     | btrack, for fast gliding cells                |
 | `tabulatrack`| TabulaTrack + Causilo tracking (Py 3.11-3.12) |
 | `eval`       | CTC tracking metrics (traccuracy)             |
 | `napari`     | napari viewer and track browser               |
@@ -160,7 +161,7 @@ bactothefuture/
 ├── delta.py         DeLTA segmentation + tracking (2D phase contrast)
 ├── track/           one interface (track)
 │   ├── lap.py       Hungarian linking, divisions, gap closing
-│   ├── trackastra.py, ultrack.py
+│   ├── joint.py, btrack.py, trackastra.py, ultrack.py
 │   ├── colony.py    drift and motion shared by neighbours
 │   ├── edit.py      corrections by hand, examples to learn from
 │   └── lineage.py   family trees, track cleaning, filtering
@@ -223,6 +224,10 @@ before and after it to cut merged cells, join pieces and add missed cells.
   daughter when the two add up to the mother's volume; an unmatched
   mother with two new neighbours is detected the same way. Track ends are
   then joined to later starts across up to `max_gap` missing frames.
+- **joint**: links and divisions compete in one optimisation, with costs
+  measured on the movie itself: the best choice for growing biofilms.
+- **btrack**: learns the speed of every cell; for loose cells that glide
+  fast and straight.
 - **trackastra**: pretrained transformer; `min_voxels` removes debris
   first (the attention cost grows with the square of the number of
   objects) and a GPU failure (for example the Windows display watchdog)
@@ -253,6 +258,8 @@ each track in `parent`:
 | Tracker    | Where the mother comes from                          |
 |------------|------------------------------------------------------|
 | lap        | volume-conserving division detection                 |
+| joint      | divisions chosen together with the links             |
+| btrack     | its division hypotheses                              |
 | trackastra | its division edges (`graph_to_ctc`)                  |
 | ultrack    | `parent_track_id` of the ILP solution                |
 | delta      | its lineage, converted to the CTC convention         |

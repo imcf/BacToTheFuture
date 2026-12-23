@@ -1,7 +1,7 @@
 """Tracking: link per-frame masks into tracks with divisions.
 
-`track` is the single entry point: it dispatches to one of five methods
-and always returns the same pair, a lineage DataFrame (`label`, `t1`,
+`track` is the single entry point: it dispatches to one of seven
+methods and always returns the same pair, a lineage DataFrame (`label`, `t1`,
 `t2`, `parent`) and T(Z)YX masks relabelled by track id. The module also
 re-exports the lineage helpers (`children`, `ancestors`, `descendants`,
 `add_generations`, `filter_tracks`, `clean_tracks`, `validate_lineage`,
@@ -10,10 +10,12 @@ re-exports the lineage helpers (`children`, `ancestors`, `descendants`,
 | method | how | needs |
 | --- | --- | --- |
 | `lap` | Hungarian linking + divisions + gap closing | core |
+| `joint` | links and divisions chosen together (ILP), biofilms | core |
 | `trackastra` | pretrained transformer (2D / 3D) | `[trackastra]` |
 | `ultrack` | joint segmentation + tracking (ILP) | `[ultrack]` |
 | `delta` | DeLTA U-Nets, 2D phase contrast (own masks) | `[delta]` |
 | `tabulatrack` | tabular model + ILP, synthetic context | `[tabulatrack]` |
+| `btrack` | learns each cell's speed: fast, loose cells | `[btrack]` |
 
 Examples
 --------
@@ -34,21 +36,23 @@ import numpy as np
 
 from .edit import (cut_track, join_tracks, load_examples,
                    refresh_lineage, save_examples, set_division)
+from .joint import track_joint
 from .lap import track_lap
 from .lineage import (add_generations, ancestors, children, clean_tracks,
                       descendants, filter_tracks, lineage_from_masks,
                       split_at_divisions, to_networkx, validate_lineage)
 
-METHODS = ("lap", "trackastra", "ultrack", "delta", "tabulatrack")
+METHODS = ("lap", "joint", "trackastra", "ultrack", "delta", "tabulatrack",
+           "btrack")
 
 
 def track(masks: np.ndarray, imgs: np.ndarray | None = None,
           method: str = "lap", voxel_um=1.0, **params):
     """Track T(Z)YX masks with the chosen method.
 
-    Dispatch to `track_lap`, `track_trackastra`, `track_ultrack` (after
-    `labels_to_maps`), `track_delta` or `track_tabulatrack`. Optional
-    backends are imported
+    Dispatch to `track_lap`, `track_joint`, `track_trackastra`,
+    `track_ultrack` (after `labels_to_maps`), `track_delta`,
+    `track_tabulatrack` or `track_btrack`. Optional backends are imported
     only when selected. With `"ultrack"`, the masks are first turned into
     foreground and contour maps; `sigma` (contour smoothing, voxels,
     default 1.0) is taken from `params`. With `"delta"`, the masks are
@@ -63,8 +67,9 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
         T(Z)YX images (required by `"trackastra"`, `"delta"` and
         `"tabulatrack"`).
     method : str, optional
-        One of `METHODS`: `"lap"`, `"trackastra"`, `"ultrack"`,
-        `"delta"` or `"tabulatrack"` (default `"lap"`).
+        One of `METHODS`: `"lap"`, `"joint"`, `"trackastra"`,
+        `"ultrack"`, `"delta"`, `"tabulatrack"` or `"btrack"` (default
+        `"lap"`).
     voxel_um : float or sequence of float, optional
         Voxel size in um, one value or one per axis (default 1.0).
     **params
@@ -86,6 +91,7 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
     See Also
     --------
     track_lap : CPU linear-assignment tracker.
+    track_joint : Better in biofilms, also on the CPU.
 
     Examples
     --------
@@ -101,6 +107,12 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
     """
     if method == "lap":
         return track_lap(masks, voxel_um, **params)
+    if method == "joint":
+        return track_joint(masks, voxel_um, **params)
+    if method == "btrack":
+        from .btrack import track_btrack
+
+        return track_btrack(masks, voxel_um, **params)
     if method == "trackastra":
         from .trackastra import track_trackastra
 
@@ -133,7 +145,7 @@ def track(masks: np.ndarray, imgs: np.ndarray | None = None,
     raise ValueError(f"unknown method {method!r}; choose from {METHODS}")
 
 
-__all__ = ["METHODS", "track", "track_lap", "clean_tracks",
+__all__ = ["METHODS", "track", "track_lap", "track_joint", "clean_tracks",
            "lineage_from_masks", "children", "ancestors", "descendants",
            "add_generations", "filter_tracks", "to_networkx",
            "split_at_divisions", "validate_lineage", "refresh_lineage",

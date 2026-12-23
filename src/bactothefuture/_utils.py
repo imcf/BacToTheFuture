@@ -49,6 +49,7 @@ _EXTRAS = {
     "xarray": "delta",
     "ultrack": "ultrack",
     "tabulatrack": "tabulatrack",
+    "btrack": "btrack",
     "nnunetv2": "nnunet",
     "micro_sam": "microsam",
     "tracksdata": "tabulatrack",
