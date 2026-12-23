@@ -69,11 +69,16 @@ masks = bttf.segment_stack(cubic, "bcm3d", model_dir="models",
 - Open `models/mine/simulated.tif` beside your stack. If they do not look
   alike, set `psf_sigma_um` (blur; or `psf`, the image of a bead), `cell_um`
   or `optics` and train again.
-- The gain is not proven yet. On one simulated biofilm, a small network trained
-  from scratch on the CPU found slightly more cells than the best watershed
-  (F1 0.41 against 0.37). Fine-tuning a published network on a GPU, and real
-  images, have not been tested: compare with your present masks on a few
-  frames checked by eye.
+- **The blur decides.** On simulated biofilms with about the blur of the
+  training images, a small network trained from scratch (13 minutes on a CPU)
+  found the cells with an F1 of 0.99, and of 0.96 and 0.97 on two biofilms it
+  had not seen, against 0.29 to 0.39 for the watershed. With 1.5 times more
+  blur, 0.96 became about 0.79, and with twice more, 0.36. Measure the blur
+  with beads if you can.
+- It has not been tested on real images, nor starting from a published
+  network, nor on a GPU. The training varies from run to run: an earlier one,
+  shorter and with other settings, only reached 0.41. Compare with your
+  present masks on a few frames checked by eye.
 
 ## Cleaning the masks
 
@@ -122,7 +127,8 @@ On simulated *E. coli* biofilms with 2 % merged cells, 3 % cut cells and 1 %
 missed cells, tracked with LAP, 0.71 and 0.68 of the links were right before
 the repair and 0.84 and 0.81 after it (doubling every 45 min, imaged every
 10 min). With a doubling time of 25 min it was 0.54 and 0.58 before, 0.61
-and 0.64 after. On perfect masks it made 0 to 2 wrong changes per movie.
+and 0.64 after. On perfect masks it made 0 to 2 wrong changes per movie: with very good
+masks and fast growth, leave it out.
 
 It cannot see errors that stay for more than `max_frames` frames, nor those
 in the first and last frames, and cells must overlap with themselves from one
