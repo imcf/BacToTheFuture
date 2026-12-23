@@ -175,3 +175,19 @@ def test_pipeline_segment_synthetic(tmp_path):
     p.segment().track()
     assert len(p.lineage) > 0
     assert list((tmp_path / "out" / "cache").glob("tabulatrack_context_*"))
+
+
+def test_corrected_examples_as_context(tmp_path):
+    from bactothefuture.track.tabulatrack import _edge_data, _example_context
+
+    imgs, m, lin = b.synthetic_movie(n_t=6, shape=(24, 96, 96), n=6,
+                                     growth=0.3, seed=3)
+    f = b.save_examples(tmp_path / "ex", imgs, m, lin, 0.1, (1, 6))
+    data = _edge_data(_example_context(f, 0.1, 3, tmp_path / "c"), True)
+    # one right link per cell that has a past, in 4 steps
+    links = sum(len(np.unique(a)) - 1 for a in m[2:6])
+    assert int(np.sum(data.y)) == links
+    assert set(data.X[:, 0]) == {1, 2, 3, 4}     # frames of the movie
+    for voxel, nd in ((0.2, 3), (0.1, 2)):
+        with pytest.raises(ValueError, match="must be the same"):
+            _example_context(f, voxel, nd, tmp_path / "c")
